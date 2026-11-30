@@ -30,9 +30,9 @@ impl DerefMut for PrefixMem {
 }
 
 impl Mem for PrefixMem {
-    type Alloc = Vec<u8>;
+    type AllocOnce = Vec<u8>;
 
-    fn malloc(mut mem: Self::Alloc, len: usize) -> Option<Self> {
+    fn malloc(mut mem: Self::AllocOnce, len: usize) -> Option<Self> {
         let start = mem.len();
         mem.resize(start + len, 0);
         Some(Self { mem, start })
@@ -54,9 +54,9 @@ impl DerefMut for DocMem {
 }
 
 impl Mem for DocMem {
-    type Alloc = fn(usize) -> Option<NonNull<u8>>;
+    type AllocOnce = fn(usize) -> Option<NonNull<u8>>;
 
-    fn malloc(alloc: Self::Alloc, len: usize) -> Option<Self> {
+    fn malloc(alloc: Self::AllocOnce, len: usize) -> Option<Self> {
         Some(Self { mem: alloc(len)?.as_ptr(), len })
     }
 }

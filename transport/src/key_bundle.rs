@@ -69,7 +69,7 @@ impl<C: CryptoAndMem> SecretBundle<C> {
         counter: u32,
         flags: u32,
         extensions: &[u8],
-        alloc: <C::BundleMem as Mem>::Alloc,
+        alloc: <C::BundleMem as Mem>::AllocOnce,
     ) -> Self {
         let offline_sign_start = EXTENSIONS_START + extensions.len();
         let offline_sign_end = offline_sign_start + OFFLINE_SIGN_LEN;
@@ -121,7 +121,7 @@ impl<C: CryptoAndMem> AuthenticBundle<C> {
     pub fn authenticate(
         buf: &[u8],
         secs_since_unix_epoch: Option<u64>,
-        alloc: <C::BundleMem as Mem>::Alloc,
+        alloc: <C::BundleMem as Mem>::AllocOnce,
     ) -> Result<Self, AuthError> {
         if buf[VERSION_IDX] != VERSION_VALUE {
             return Err(AuthError::UnrecognizedVersion);

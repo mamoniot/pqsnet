@@ -26,7 +26,7 @@ impl<C: CryptoAndMem, S: Deref<Target = SecretBundle<C>>> InitState<C, S> {
         resumption: Option<Resumption<C>>,
         secs_since_unix_epoch: Option<u64>,
         payload: C::PayloadMem,
-        message_alloc: <C::MessageMem as Mem>::Alloc,
+        message_alloc: <C::MessageMem as Mem>::AllocOnce,
     ) -> Option<(C::MessageMem, InitState<C, S>)> {
         /* INITIALIZE MESSAGE ENCODING */
 
@@ -119,8 +119,8 @@ impl<C: CryptoAndMem, S: Deref<Target = SecretBundle<C>>> InitState<C, S> {
         mut self,
         reply_message: &'a mut [u8],
         secs_since_unix_epoch: Option<u64>,
-        bundle_alloc: <C::BundleMem as Mem>::Alloc,
-        message_alloc: <C::MessageMem as Mem>::Alloc,
+        bundle_alloc: <C::BundleMem as Mem>::AllocOnce,
+        message_alloc: <C::MessageMem as Mem>::AllocOnce,
     ) -> Result<HandshakeComplete<'a, C>, Error> {
         /* REPLY MESSAGE DECODING */
 

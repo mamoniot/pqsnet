@@ -38,7 +38,7 @@ impl<C: CryptoAndMem> ReplyState<C> {
         secret_key_bundle: &SecretBundle<C>,
         resumption: Option<Resumption<C>>,
         secs_since_unix_epoch: Option<u64>,
-        alloc: <C::MessageMem as Mem>::Alloc,
+        alloc: <C::MessageMem as Mem>::AllocOnce,
         create_payload: impl FnOnce() -> C::PayloadMem,
     ) -> Result<InitOk<'a, C>, ReplyError> {
         /* INITIALIZE MESSAGE DECODING */
@@ -234,7 +234,7 @@ impl<C: CryptoAndMem> ReplyState<C> {
         self,
         confirm_message: &'a mut [u8],
         secs_since_unix_epoch: Option<u64>,
-        alloc: <C::BundleMem as Mem>::Alloc,
+        alloc: <C::BundleMem as Mem>::AllocOnce,
     ) -> Result<HandshakeComplete<'a, C>, Error> {
         /* CONFIRM MESSAGE DECODING */
 
