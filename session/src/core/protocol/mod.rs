@@ -64,12 +64,16 @@ pub const VARIANT_BYTES_MAX_INC: u8 = 0x81;
 /* MISC */
 
 pub const SOCKET_ID_INIT_MESSAGE: SocketId = 0;
-pub const SOCKET_ID_RESPONSE_MESSAGE: SocketId = 1;
+pub const SOCKET_ID_REPLY_MESSAGE: SocketId = 1;
 pub const SOCKET_ID_CONFIRM_MESSAGE: SocketId = 2;
 pub const SOCKET_ID_RESERVED_MAX: SocketId = VARINT_U8_MAX as SocketId;
 
-pub const HANDSHAKE_NO_LEN: usize = u128::BITS as usize / 8;
-pub const HANDSHAKE_NO_SOCKET_ID_INC: u128 = 1 << (u128::BITS - 8);
+pub const HANDSHAKE_ID_LEN: usize = u128::BITS as usize / 8;
+pub const HANDSHAKE_ID_SOCKET_ID_INC: u128 = 1 << (u128::BITS - 8);
+pub const HANDSHAKE_ID_SOCKET_INIT: u128 = (SOCKET_ID_INIT_MESSAGE as u128) << (u128::BITS - 8);
+pub const HANDSHAKE_ID_SOCKET_REPLY: u128 = (SOCKET_ID_REPLY_MESSAGE as u128) << (u128::BITS - 8);
+pub const HANDSHAKE_ID_SOCKET_CONFIRM: u128 = (SOCKET_ID_CONFIRM_MESSAGE as u128) << (u128::BITS - 8);
+pub const HANDSHAKE_ID_MASK: u128 = u128::MAX >> 8;
 
 // TODO: Keep alive, explicit congestion, data blocked, connection close.
 
@@ -87,6 +91,4 @@ pub const SECOND_US: u64 = MILLISEC_US * 1000;
 pub const MINUTE_US: u64 = SECOND_US * 60;
 pub const HOUR_US: u64 = MINUTE_US * 60;
 
-pub const fn resend_ratio(mtu: u32) -> u32 {
-    mtu * 2 / 3
-}
+pub const HANDSHAKE_TIMEOUT_US: u64 = MINUTE_US * 5;

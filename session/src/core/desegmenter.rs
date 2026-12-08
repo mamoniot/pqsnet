@@ -1,7 +1,5 @@
 use std::{
-    cell::UnsafeCell,
-    ops::Range,
-    sync::atomic::{AtomicUsize, Ordering},
+    cell::UnsafeCell, ops::Range, sync::{Arc, atomic::{AtomicUsize, Ordering}},
 };
 
 use psqnet_transport::crypto::mem::Mem;
@@ -242,7 +240,7 @@ impl<M: Mem> Desegmenter<M> {
         has_len: bool,
         has_off: bool,
         is_terminator: bool,
-        alloc: M::Alloc,
+        alloc: M::AllocOnce,
     ) -> NewResult<M> {
         let Some((off, seg_len, message_len)) = Self::read_header(packet, idx, has_len, has_off, is_terminator) else {
             return NewResult::Invalid;
@@ -302,8 +300,9 @@ impl<M: Mem> Desegmenter<M> {
     }
 }
 
+#[derive(Clone)]
 pub struct Segmenter {
-    message: Vec<u8>,
+    message: Arc<[u8]>,
     mtu: usize,
 }
 
@@ -317,14 +316,14 @@ impl Segmenter {
     /// `mtu` in length. Each of these packets contains a header and a segment of
     /// `message`. This segmentation scheme is deterministic and allows a `Desegmenter` to
     /// reconstruct the original message after receiving all packets from the return value `Segmenter`
-    pub fn new_handshake(mut message: Vec<u8>, handshake_id: u128, mtu: usize) -> Self {
+    pub fn new_handshake(mut message: Vec<u8>, header: u128, mtu: usize) -> Self {
         let message_len = message.len();
         debug_assert!(message_len > 0);
 
         let header_len = 16 + varusize_len(message_len);
         let mut header_mem = [0; 24];
 
-        header_mem[..16].copy_from_slice(&handshake_id.to_be_bytes());
+        header_mem[..16].copy_from_slice(&header.to_be_bytes());
         varusize_write(&mut header_mem[16..], message_len);
         let header = &header_mem[..header_len];
 
@@ -345,7 +344,7 @@ impl Segmenter {
         }
 
         Self {
-            message,
+            message: message.into(),
             mtu,
         }
     }

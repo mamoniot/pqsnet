@@ -1,5 +1,6 @@
-use crate::core::work::WorkInner;
+use std::{pin::Pin, task::{Context, Poll}};
 
+use crate::core::work::WorkInner;
 
 pub type TimestampUs = u64;
 
@@ -18,21 +19,21 @@ pub enum RouteError {
 pub trait Runtime {
     type Route: PartialEq;
 
-    type Timer;
+    type Sleep;
 
     fn send(&self, route: &Self::Route, data: &[u8]) -> Result<(), RouteError>;
 
     fn get_conservative_mtu(&self, route: &Self::Route) -> usize;
 
-    fn spawn(&self, work: Work);
-
     fn now_microsec(&self) -> TimestampUs;
 
     fn secs_since_unix_epoch(&self) -> Option<TimestampUnix>;
 
-    fn schedule(&self, ts_us: TimestampUs, work: Work) -> Self::Timer;
+    fn spawn(&self, work: Work);
 
-    fn reschedule(&self, timer: &Self::Timer, ts_us: TimestampUs);
+    fn new_sleep(&self, ts_us: TimestampUs) -> Self::Sleep;
 
-    fn unschedule(&self, timer: Self::Timer);
+    fn poll_sleep(&self, sleep: Pin<&mut Self::Sleep>, cx: Context<'_>) -> Poll<()>;
+
+    fn reset(&self, sleep: Pin<&mut Self::Sleep>, ts_us: TimestampUs);
 }

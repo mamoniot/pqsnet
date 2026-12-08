@@ -21,6 +21,7 @@ pub struct AuthenticBundle<C: CryptoAndMem> {
     online_key: C::PublicKey,
     not_before: u64,
     not_after: u64,
+    // issued_at: u64,
     counter: u32,
     flags: u32,
     public_bytes: C::BundleMem,
