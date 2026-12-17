@@ -2,8 +2,9 @@
 edition = "2026"
 resolver = "3"
 members = [
-    "transport",
-    "session",
+    # "transport",
+    # "session",
+    "service",
 ]
 
 [profile.release]
