@@ -1,3 +1,5 @@
+use crate::crypto::AllowedAlgorithms;
 
-
-pub struct PartialNetworkPolicy {}
+pub struct PartialNetworkPolicy {
+    algorithms: Option<AllowedAlgorithms>,
+}

@@ -1,24 +1,21 @@
-use std::net::{Ipv4Addr, SocketAddr};
-
+use crate::address::{ExternalEndpoint, InternalEndpoint, InternalRouting};
 
 pub enum DeviceTagMetadata {
     /// Relays and Entrance Nodes are the only nodes which allow anonymous nodes to connect.
     EntranceNode {
-        fixed_ip: Option<SocketAddr>,
-        fixed_url: Option<String>,
+        external_endpoints: Vec<ExternalEndpoint>,
     },
     /// Relays and Entrance Nodes are the only nodes which allow anonymous nodes to connect.
     Relay {
-        cidr: Option<Cidr>,
-        fixed_ip: Option<SocketAddr>,
-        fixed_url: Option<String>,
+        routing: Vec<InternalRouting>,
+        external_endpoints: Vec<ExternalEndpoint>,
     },
     ExitNode {
-        cidr: Option<Cidr>,
+        routing: Vec<InternalRouting>,
         snat: bool,
     },
     Endpoint {
-        addr: Option<Ipv4Addr>,
+        internal_endpoints: Vec<InternalEndpoint>,
     },
     Standby,
     FsDirectory,

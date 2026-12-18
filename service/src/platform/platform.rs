@@ -1,0 +1,4 @@
+
+pub(crate) trait Platform {
+    
+}

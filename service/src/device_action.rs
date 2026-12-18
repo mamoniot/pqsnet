@@ -1,11 +1,14 @@
 use std::path::PathBuf;
 
-use crate::{crypto::{DeviceId, InviteCode, NetId}, device_tag::{DeviceTag, DeviceTagMetadata}, net_policy::PartialNetworkPolicy};
-
+use crate::{
+    crypto::{DeviceId, InviteCode, NetId},
+    device_tag::{DeviceTag, DeviceTagMetadata},
+    net_policy::PartialNetworkPolicy,
+};
 
 pub enum Action {
-    Net(NetAction),
     Device(DeviceAction),
+    Net(NetAction),
     Fs(FsAction),
     Status,
 }
@@ -54,22 +57,16 @@ pub enum NetAction {
 
 pub enum DeviceAction {
     Get {},
-    Set {
-        device_policy: PartialNetworkPolicy,
-    },
-    Join {
-        code: InviteCode,
-    },
-    Leave {
-        remote_net: NetId,
-    },
+    Set { device_policy: PartialNetworkPolicy },
+    Join { code: InviteCode },
+    Leave { remote_net: NetId },
 }
 
 pub enum FsAction {
     Share {
-        local_node: DeviceId,
+        net_id: Vec<NetId>,
         directory: PathBuf,
-        write: bool,
+        writeable: bool,
     },
     Mount {
         local_dest: PathBuf,

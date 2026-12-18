@@ -9,8 +9,9 @@ path = "src/lib.rs"
 
 
 [dependencies]
+constant_time_eq = { version = "*" }
 # psqnet_transport = { path = "../transport", features = ["std"]}
-# arrayvec = { features = ["std", "serde"], version = "*"}
+arrayvec = { features = ["std", "serde"], version = "*"}
 # smallvec = { features = ["union", "serde"], version = "*"}
 # rand = { version = "*" }
 # bytemuck = "*"
@@ -24,7 +25,7 @@ path = "src/lib.rs"
 # tokio = { features = ["sync"], version = "*" }
 # tracing = { version = "*" }
 # arc-swap = { version = "*" }
-# rustqlite = { version = "*" }
+rusqlite = { version = "*" }
 
 [lints.clippy]
 type_complexity = "allow"

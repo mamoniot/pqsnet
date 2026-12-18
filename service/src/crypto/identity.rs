@@ -1,8 +1,23 @@
+use std::ops::Deref;
 
-pub struct DeviceId {
-    public_key: [u8; 64],
+use crate::crypto::PublicId;
+
+pub struct DeviceId(PublicId);
+
+pub struct NetId(PublicId);
+
+impl Deref for DeviceId {
+    type Target = PublicId;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
-pub struct NetId {
-    host_public_key: [u8; 64],
+impl Deref for NetId {
+    type Target = PublicId;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }

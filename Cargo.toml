@@ -2,7 +2,7 @@
 edition = "2026"
 resolver = "3"
 members = [
-    # "transport",
+    "transport",
     # "session",
     "service",
 ]
