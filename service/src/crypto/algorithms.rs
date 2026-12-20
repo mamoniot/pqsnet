@@ -1,4 +1,3 @@
-
 pub enum RecognizedAlgorithmId {
     Aes256 = 0,
     Shake256 = 1,

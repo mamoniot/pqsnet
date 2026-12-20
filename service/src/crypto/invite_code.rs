@@ -1,4 +1,8 @@
-use crate::{address::ExternalEndpoint, crypto::{AllowedAlgorithms, NetId}, device_tag::DeviceTag};
+use crate::{
+    address::ExternalEndpoint,
+    crypto::{AllowedAlgorithms, NetId},
+    device_tag::DeviceTag,
+};
 
 pub struct InviteCode {
     passcode: [u8; 32],

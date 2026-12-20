@@ -1,128 +1,275 @@
-use core::marker::PhantomData;
+use core::{fmt, ops::Range};
 
 use zeroize::Zeroizing;
 
-use crate::{
-    SymmetricKeys,
-    crypto::{aes256::TAG_LEN, prelude::*},
-    error::{AuthError, Error},
-    key_bundle::{AuthenticBundle, BundleHash, SecretBundle},
-    protocol::{derivation::*, domain},
-};
+use crate::{PublicKey, SecretKey, SymmetricCtx};
 
-pub struct SymmetricState<C: CryptoAndMem> {
-    key_buffer: Zeroizing<[u8; SHAKE256_HANDSHAKE_OUTPUT_LEN]>,
-    _c: PhantomData<C>,
+/* NIST SECURITY CATEGORIES */
+
+pub const NIST_CATEGORY_1_LEN: usize = 16;
+pub const NIST_CATEGORY_2_LEN: usize = 32;
+pub const NIST_CATEGORY_3_LEN: usize = 24;
+pub const NIST_CATEGORY_4_LEN: usize = 48;
+pub const NIST_CATEGORY_5_LEN: usize = 32;
+pub const NIST_CATEGORY_5_HASH_LEN: usize = 64;
+
+/* HANDSHAKE OUTPUT DEFINITION */
+
+const CHAINING_KEY_START: usize = 0;
+pub const CHAINING_KEY_LEN: usize = NIST_CATEGORY_5_HASH_LEN;
+const CHAINING_KEY_END: usize = CHAINING_KEY_START + CHAINING_KEY_LEN;
+const CHAINING_KEY_RANGE: Range<usize> = CHAINING_KEY_START..CHAINING_KEY_END;
+
+const CIPHER_KEY_START: usize = CHAINING_KEY_END;
+pub const CIPHER_KEY_LEN: usize = NIST_CATEGORY_5_LEN;
+const CIPHER_KEY_END: usize = CIPHER_KEY_START + CIPHER_KEY_LEN;
+const CIPHER_KEY_RANGE: Range<usize> = CIPHER_KEY_START..CIPHER_KEY_END;
+
+const CHANNEL_BINDING_START: usize = CIPHER_KEY_END;
+const CHANNEL_BINDING_LEN: usize = NIST_CATEGORY_5_HASH_LEN;
+const CHANNEL_BINDING_END: usize = CHANNEL_BINDING_START + CHANNEL_BINDING_LEN;
+const CHANNEL_BINDING_RANGE: Range<usize> = CHANNEL_BINDING_START..CHANNEL_BINDING_END;
+
+const HANDSHAKE_OUTPUT_LEN: usize = CHANNEL_BINDING_END;
+
+/* SPLIT OUTPUT DEFINITION */
+
+const ALICE_KEY_START: usize = 0;
+const ALICE_KEY_LEN: usize = CIPHER_KEY_LEN;
+const ALICE_KEY_END: usize = ALICE_KEY_START + ALICE_KEY_LEN;
+const ALICE_KEY_RANGE: Range<usize> = ALICE_KEY_START..ALICE_KEY_END;
+
+const BOB_KEY_START: usize = ALICE_KEY_END;
+const BOB_KEY_LEN: usize = CIPHER_KEY_LEN;
+const BOB_KEY_END: usize = BOB_KEY_START + BOB_KEY_LEN;
+const BOB_KEY_RANGE: Range<usize> = BOB_KEY_START..BOB_KEY_END;
+
+const RESUMPTION_KEY_START: usize = BOB_KEY_END;
+pub const RESUMPTION_KEY_LEN: usize = NIST_CATEGORY_5_LEN;
+const RESUMPTION_KEY_END: usize = RESUMPTION_KEY_START + RESUMPTION_KEY_LEN;
+const RESUMPTION_KEY_RANGE: Range<usize> = RESUMPTION_KEY_START..RESUMPTION_KEY_END;
+
+pub const RESUMPTION_TOKEN_LEN: usize = NIST_CATEGORY_5_LEN;
+
+const ALICE_RESUMPTION_TOKEN_START: usize = RESUMPTION_KEY_END;
+const ALICE_RESUMPTION_TOKEN_LEN: usize = RESUMPTION_TOKEN_LEN;
+const ALICE_RESUMPTION_TOKEN_END: usize = ALICE_RESUMPTION_TOKEN_START + ALICE_RESUMPTION_TOKEN_LEN;
+const ALICE_RESUMPTION_TOKEN_RANGE: Range<usize> = ALICE_RESUMPTION_TOKEN_START..ALICE_RESUMPTION_TOKEN_END;
+
+const BOB_RESUMPTION_TOKEN_START: usize = ALICE_RESUMPTION_TOKEN_END;
+const BOB_RESUMPTION_TOKEN_LEN: usize = RESUMPTION_TOKEN_LEN;
+const BOB_RESUMPTION_TOKEN_END: usize = BOB_RESUMPTION_TOKEN_START + BOB_RESUMPTION_TOKEN_LEN;
+const BOB_RESUMPTION_TOKEN_RANGE: Range<usize> = BOB_RESUMPTION_TOKEN_START..BOB_RESUMPTION_TOKEN_END;
+
+const SPLIT_OUTPUT_LEN: usize = BOB_RESUMPTION_TOKEN_END;
+
+/* DOMAIN SEPARATION */
+
+const HANDSHAKE_SALT: &[u8] = b"PQSNET_TRANSPORT_PROTOCOL";
+
+const HANDSHAKE_SIGN: [u8; 22] = *b"PQSNET_TRANSPORT_SIGN\0";
+
+const RESUMPTION_FLAG: u8 = 0b10000000;
+
+const FALLBACK_FLAG: u8 = 0b01000000;
+
+/* API */
+
+#[derive(Clone)]
+pub(crate) struct SymmetricState {
+    buf: Zeroizing<[u8; HANDSHAKE_OUTPUT_LEN]>,
+    step_no: u8,
 }
 
-impl<C: CryptoAndMem> Clone for SymmetricState<C> {
-    fn clone(&self) -> Self {
-        Self { key_buffer: self.key_buffer.clone(), _c: Default::default() }
+#[derive(Clone)]
+pub struct SymmetricKeys {
+    buf: Zeroizing<[u8; SPLIT_OUTPUT_LEN]>,
+    is_alice: bool,
+}
+
+#[derive(Clone)]
+pub struct Resumption<P: PublicKey> {
+    pub token: [u8; RESUMPTION_TOKEN_LEN],
+    pub key: Zeroizing<[u8; RESUMPTION_KEY_LEN]>,
+    pub remote_public_key: P,
+}
+
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
+pub enum Error {
+    /// The packet received was invalidly encoded.
+    Invalid,
+    /// The message contained in the received packet could not be authenticated.
+    Inauthentic,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Invalid => write!(f, "invalid"),
+            Error::Inauthentic => write!(f, "inauthentic"),
+        }
     }
 }
 
-impl<C: CryptoAndMem> SymmetricState<C> {
-    fn hash3(&self, step_no: u8, shared_data: &[u8]) -> C::Xof {
-        let mut hasher = C::Xof::new();
-        hasher.update(&[step_no]);
-        hasher.update(&self.key_buffer[CHAINING_KEY_RANGE]);
-        hasher.update(shared_data);
-        hasher
+impl core::error::Error for Error {}
+
+impl SymmetricState {
+    fn chaining_key(&self) -> &[u8; CHAINING_KEY_LEN] {
+        self.buf[CHAINING_KEY_RANGE].try_into().unwrap()
     }
 
-    pub fn mix(&mut self, step_no: u8, shared_data: &[u8]) {
-        self.hash3(step_no, shared_data).finish(&mut self.key_buffer[..]);
+    fn cipher_key(&self) -> &[u8; CIPHER_KEY_LEN] {
+        self.buf[CIPHER_KEY_RANGE].try_into().unwrap()
     }
 
-    pub fn new(aad: &[u8]) -> Self {
-        let mut ret = Self { key_buffer: Zeroizing::new([0u8; _]), _c: PhantomData };
+    fn channel_binding(&self) -> &[u8; CHANNEL_BINDING_LEN] {
+        self.buf[CHANNEL_BINDING_RANGE].try_into().unwrap()
+    }
 
-        ret.key_buffer[..domain::HANDSHAKE_SALT.len()].copy_from_slice(domain::HANDSHAKE_SALT);
-        ret.mix(0, aad);
+    pub fn mix<C: SymmetricCtx>(&mut self, ctx: &mut C, shared_data: &[u8]) {
+        let mut new_buf = Zeroizing::new([0; HANDSHAKE_OUTPUT_LEN]);
+        ctx.kdf(self.step_no, self.chaining_key(), shared_data, &mut new_buf[..]);
+
+        // We want the temporary buffer to be dropped and thus zeroized on the stack.
+        self.buf.copy_from_slice(&new_buf[..]);
+        self.step_no += 1;
+    }
+
+    pub fn new<C: SymmetricCtx>(ctx: &mut C, is_resumption: bool, aad: &[u8]) -> Self {
+        let mut ret = Self {
+            buf: Zeroizing::new([0u8; _]),
+            step_no: is_resumption as u8 * RESUMPTION_FLAG,
+        };
+
+        ret.buf[..HANDSHAKE_SALT.len()].copy_from_slice(HANDSHAKE_SALT);
+        ret.mix(ctx, aad);
 
         ret
     }
 
-    pub fn encrypt_and_mix(&mut self, step_no: u8, plaintext_and_pad: &mut [u8]) {
-        let (plaintext, pad) = plaintext_and_pad.split_at_mut(plaintext_and_pad.len() - TAG_LEN);
-
-        let tag = C::Cipher::encrypt_in_place(
-            (&self.key_buffer[AES_KEY_RANGE]).try_into().unwrap(),
-            domain::to_handshake_idnce(step_no),
-            plaintext,
-        );
-        pad.copy_from_slice(&tag);
-
-        self.mix(step_no, plaintext_and_pad);
+    pub fn set_fallback(&mut self) {
+        self.step_no |= FALLBACK_FLAG;
     }
 
-    pub fn decrypt_and_mix(&mut self, step_no: u8, ciphertext_and_tag: &mut [u8]) -> Result<(), Error> {
-        let hasher = self.hash3(step_no, ciphertext_and_tag);
+    pub fn encrypt_and_mix<C: SymmetricCtx>(&mut self, ctx: &mut C, plaintext_and_tag: &mut [u8]) {
+        ctx.encrypt_in_place(self.cipher_key(), self.step_no, plaintext_and_tag);
 
-        let (ciphertext, tag) = ciphertext_and_tag.split_at_mut(ciphertext_and_tag.len() - TAG_LEN);
-
-        let auth = C::Cipher::decrypt_in_place(
-            (&self.key_buffer[AES_KEY_RANGE]).try_into().unwrap(),
-            domain::to_handshake_idnce(step_no),
-            ciphertext,
-            tag.try_into().unwrap(),
-        );
-
-        hasher.finish(&mut self.key_buffer[..]);
-
-        if auth { Ok(()) } else { Err(Error::Inauthentic) }
+        self.mix(ctx, plaintext_and_tag);
     }
 
-    fn channel_binding(&self) -> [u8; CHANNEL_BINDING_LEN] {
-        self.key_buffer[CHANNEL_BINDING_RANGE].try_into().unwrap()
-    }
-
-    pub fn sign(&mut self, step_no: u8, secret_key_bundle: &SecretBundle<C>, plaintext_and_pad: &mut [u8]) {
-        let plaintext_end = plaintext_and_pad.len() - TAG_LEN;
-
-        let sign = secret_key_bundle.sign(&[step_no], &self.channel_binding());
-        plaintext_and_pad[..plaintext_end].copy_from_slice(&sign);
-
-        self.encrypt_and_mix(step_no, plaintext_and_pad);
-    }
-
-    pub fn verify(
+    pub fn decrypt_and_mix<C: SymmetricCtx>(
         &mut self,
-        step_no: u8,
-        remote_key_bundle: &AuthenticBundle<C>,
+        ctx: &mut C,
         ciphertext_and_tag: &mut [u8],
-        secs_since_unix_epoch: Option<u64>,
-    ) -> Result<(), AuthError> {
-        let ciphertext_end = ciphertext_and_tag.len() - TAG_LEN;
+    ) -> Result<(), Error> {
+        let mut new_buf = Zeroizing::new([0; HANDSHAKE_OUTPUT_LEN]);
+        ctx.kdf(self.step_no, self.chaining_key(), ciphertext_and_tag, &mut new_buf[..]);
 
-        let sign_channel_binding = self.channel_binding();
+        let auth = ctx.decrypt_in_place(self.cipher_key(), self.step_no, ciphertext_and_tag);
 
-        self.decrypt_and_mix(step_no, ciphertext_and_tag)?;
+        self.buf.copy_from_slice(&new_buf[..]);
+        self.step_no += 1;
 
-        remote_key_bundle.verify(
-            &[step_no],
-            &sign_channel_binding,
-            &ciphertext_and_tag[..ciphertext_end].try_into().unwrap(),
-            secs_since_unix_epoch,
-        )
+        auth.ok_or(Error::Inauthentic)
     }
 
-    /// This is not a MAC, this is just a checksum for whether or not both peers agree on
-    /// each other's key bundles and bundle versions prior to going through with 1-rtt resumption.
-    pub fn bundle_checksum(&self, initiator_hash: &BundleHash, responder_hash: &BundleHash, output: &mut [u8]) {
-        let mut hasher = C::Xof::new();
-        hasher.update(&self.channel_binding());
-        hasher.update(initiator_hash);
-        hasher.update(responder_hash);
+    pub fn sign<C: SymmetricCtx, S: SecretKey>(
+        &mut self,
+        ctx: &mut C,
+        tag_len: usize,
+        secret_key: S,
+        sign_dest: &mut [u8],
+    ) {
+        let mut domain = HANDSHAKE_SIGN;
+        domain[domain.len() - 1] = self.step_no;
 
-        hasher.finish(output);
+        let ciphertext_end = sign_dest.len() - tag_len;
+
+        secret_key.sign(
+            &domain,
+            &self.buf[CHANNEL_BINDING_RANGE],
+            &mut sign_dest[..ciphertext_end],
+        );
+
+        self.encrypt_and_mix(ctx, sign_dest);
     }
 
-    pub fn split(self, step_no: u8, is_init: bool) -> SymmetricKeys {
-        let mut key_buffer = Zeroizing::new([0u8; _]);
+    pub fn verify<C: SymmetricCtx, P: PublicKey>(
+        &mut self,
+        ctx: &mut C,
+        tag_len: usize,
+        public_key: &mut P,
+        sign: &mut [u8],
+    ) -> Result<(), Error> {
+        let mut domain = HANDSHAKE_SIGN;
+        domain[domain.len() - 1] = self.step_no;
 
-        self.hash3(step_no, &[]).finish(&mut key_buffer[..]);
+        let sign_channel_binding = *self.channel_binding();
 
-        SymmetricKeys::new(is_init, key_buffer)
+        self.decrypt_and_mix(ctx, sign)?;
+
+        let ciphertext_end = sign.len() - tag_len;
+
+        public_key
+            .verify(&domain, &sign_channel_binding, &sign[..ciphertext_end])
+            .ok_or(Error::Inauthentic)
+    }
+
+    pub fn split<C: SymmetricCtx>(self, ctx: &mut C, is_alice: bool) -> SymmetricKeys {
+        let mut buf = Zeroizing::new([0u8; _]);
+
+        ctx.kdf(self.step_no, self.chaining_key(), &[], &mut buf[..]);
+
+        SymmetricKeys { buf, is_alice }
+    }
+}
+
+impl SymmetricKeys {
+    pub fn resumption_key(&self) -> &[u8; RESUMPTION_KEY_LEN] {
+        (&self.buf[RESUMPTION_KEY_RANGE]).try_into().unwrap()
+    }
+
+    pub fn send_resumption_token(&self) -> &[u8; RESUMPTION_TOKEN_LEN] {
+        let range = if self.is_alice {
+            ALICE_RESUMPTION_TOKEN_RANGE
+        } else {
+            BOB_RESUMPTION_TOKEN_RANGE
+        };
+        (&self.buf[range]).try_into().unwrap()
+    }
+
+    pub fn recv_resumption_token(&self) -> &[u8; RESUMPTION_TOKEN_LEN] {
+        let range = if self.is_alice {
+            BOB_RESUMPTION_TOKEN_RANGE
+        } else {
+            ALICE_RESUMPTION_TOKEN_RANGE
+        };
+        (&self.buf[range]).try_into().unwrap()
+    }
+
+    pub fn send_resumption<P: PublicKey>(&self, remote_public_key: P) -> Resumption<P> {
+        Resumption {
+            token: *self.send_resumption_token(),
+            key: Zeroizing::new(*self.resumption_key()),
+            remote_public_key,
+        }
+    }
+
+    pub fn recv_resumption<P: PublicKey>(&self, remote_public_key: P) -> Resumption<P> {
+        Resumption {
+            token: *self.recv_resumption_token(),
+            key: Zeroizing::new(*self.resumption_key()),
+            remote_public_key,
+        }
+    }
+
+    pub fn send_key(&self) -> &[u8; CIPHER_KEY_LEN] {
+        let range = if self.is_alice { ALICE_KEY_RANGE } else { BOB_KEY_RANGE };
+        (&self.buf[range]).try_into().unwrap()
+    }
+
+    pub fn recv_key(&self) -> &[u8; CIPHER_KEY_LEN] {
+        let range = if self.is_alice { BOB_KEY_RANGE } else { ALICE_KEY_RANGE };
+        (&self.buf[range]).try_into().unwrap()
     }
 }

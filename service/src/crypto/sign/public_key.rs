@@ -48,7 +48,6 @@ impl std::hash::Hash for PublicId {
     }
 }
 
-
 impl Eq for PublicId {}
 
 impl PublicKey {

@@ -1,7 +1,10 @@
 use std::{collections::HashMap, net::SocketAddr};
 
-use crate::{address::ExternalEndpoint, crypto::{DeviceId, InviteCode, NetId}, peer::{Peer, Route}};
-
+use crate::{
+    address::ExternalEndpoint,
+    crypto::{DeviceId, InviteCode, NetId},
+    peer::{Peer, Route},
+};
 
 pub struct Device {
     pub(crate) peers: HashMap<DeviceId, Peer>,
@@ -15,12 +18,8 @@ impl Device {
     pub fn join(&self, invite_code: InviteCode) {
         for entrance_endpoint in invite_code.entrance_endpoint {
             let socket_addr = match entrance_endpoint {
-                ExternalEndpoint::UdpIpAddrPort40720(ip_addr) => {
-                    SocketAddr::new(ip_addr, 40720)
-                }
-                ExternalEndpoint::UdpSocketAddr(socket_addr) => {
-                    socket_addr
-                }
+                ExternalEndpoint::UdpIpAddrPort40720(ip_addr) => SocketAddr::new(ip_addr, 40720),
+                ExternalEndpoint::UdpSocketAddr(socket_addr) => socket_addr,
             };
 
             // let mut routes = arrayvec::ArrayVec::new();
@@ -33,7 +32,5 @@ impl Device {
         }
     }
 
-    pub fn leave(&self, net_id: NetId) {
-
-    }
+    pub fn leave(&self, net_id: NetId) {}
 }

@@ -1,5 +1,7 @@
-use crate::{crypto::{DeviceId, NetId}, device_tag::DeviceTagMetadata};
-
+use crate::{
+    crypto::{DeviceId, NetId},
+    device_tag::DeviceTagMetadata,
+};
 
 pub struct NetCert {
     device_id: DeviceId,

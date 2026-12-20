@@ -1,24 +1,15 @@
-#![cfg_attr(not(feature = "std"), no_std)]
+#![no_std]
 
-pub mod crypto;
+mod crypto;
+pub use crypto::*;
+
+mod symmetric_state;
+pub use symmetric_state::*;
 
 pub(crate) mod protocol;
 
-pub(crate) mod symmetric_state;
-
-pub(crate) mod api;
-
-pub mod key_bundle;
-
-pub mod initiator;
-
-pub mod responder;
-
-pub mod error;
-
-pub use api::HandshakeComplete;
-pub use api::SymmetricKeys;
-pub use protocol::domain::to_data_nonce;
+mod handshake;
+pub use handshake::*;
 
 pub mod exports {
     pub use constant_time_eq;
