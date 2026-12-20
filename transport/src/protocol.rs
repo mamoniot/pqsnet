@@ -17,6 +17,7 @@ pub struct Initialize {
 
 pub struct Reply {
     pub kem_ciphertext: Range<usize>,
+    pub transcript: Range<usize>,
     pub payload: Range<usize>,
     pub payload_encryption: Range<usize>,
     pub sign: Range<usize>,
@@ -100,6 +101,7 @@ impl Reply {
 
         Self {
             kem_ciphertext: kem_ciphertext_start..payload_start,
+            transcript: 0..payload_start,
             payload: payload_start..payload_tag_start,
             payload_encryption: payload_start..sign_start,
             sign: sign_start..resume_len,
@@ -119,6 +121,7 @@ impl Reply {
 
             Self {
                 kem_ciphertext: kem_ciphertext_start..payload_start,
+                transcript: 0..payload_start,
                 payload: payload_start..payload_tag_start,
                 payload_encryption: payload_start..sign_start,
                 sign: sign_start..len,
@@ -130,6 +133,7 @@ impl Reply {
 
             Self {
                 kem_ciphertext: kem_ciphertext_start..payload_start,
+                transcript: 0..payload_start,
                 payload: payload_start..payload_tag_start,
                 payload_encryption: payload_start..len,
                 sign: len..len,

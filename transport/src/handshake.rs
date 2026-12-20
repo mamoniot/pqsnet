@@ -150,7 +150,7 @@ impl<K: KemCtx, P: PublicKey> AliceInit<K, P> {
         }
     }
 
-    pub fn get_crypto_len(&self) -> FullCryptoLen {
+    pub fn crypto_len(&self) -> FullCryptoLen {
         self.crypto_len
     }
 
@@ -182,10 +182,11 @@ impl<K: KemCtx, P: PublicKey> AliceInit<K, P> {
         /* CIPHERTEXT HANDLING */
 
         let shared_secret = kem_ctx
-            .decapsulate(self.decapsulation_key, &mut message[reply.kem_ciphertext.clone()])
+            .decapsulate(self.decapsulation_key, &mut message[reply.kem_ciphertext])
             .ok_or(Error::Inauthentic)?;
 
-        symmetric.mix(sym_ctx, &message[reply.kem_ciphertext]);
+        symmetric.mix(sym_ctx, &message[reply.transcript]);
+
         symmetric.mix(sym_ctx, &shared_secret[..]);
 
         /* PAYLOAD HANDLING */
@@ -218,11 +219,11 @@ impl<K: KemCtx, P: PublicKey> AliceInit<K, P> {
 }
 
 impl AliceFull {
-    pub fn get_crypto_len(&self) -> FullCryptoLen {
+    pub fn crypto_len(&self) -> FullCryptoLen {
         self.crypto_len
     }
 
-    pub fn set_bobs_key_lens(&mut self, bobs_public_key_len: usize, bobs_sign_len: usize) {
+    pub fn set_bobs_crypto_len(&mut self, bobs_public_key_len: usize, bobs_sign_len: usize) {
         self.crypto_len.bobs_public_key_len = bobs_public_key_len;
         self.crypto_len.bobs_sign_len = bobs_sign_len;
     }
@@ -231,7 +232,7 @@ impl AliceFull {
         ConfirmAndFinalize::send(tag_len, alices_public_key_len, sign_len, payload_len).len
     }
 
-    pub fn create_confirm<C: SymmetricCtx, S: SecretKey>(
+    pub fn write_confirm<C: SymmetricCtx, S: SecretKey>(
         self,
         sym_ctx: &mut C,
         secret_key: S,
@@ -268,7 +269,7 @@ impl AliceFull {
 }
 
 impl AliceConfirm {
-    pub fn get_crypto_len(&self) -> FullCryptoLen {
+    pub fn crypto_len(&self) -> FullCryptoLen {
         self.crypto_len
     }
 
@@ -406,7 +407,7 @@ impl<K: KemCtx, P: PublicKey> BobInit<K, P> {
 }
 
 impl<K: KemCtx> BobResume<K> {
-    pub fn get_crypto_len(&self) -> FullCryptoLen {
+    pub fn crypto_len(&self) -> FullCryptoLen {
         self.crypto_len
     }
 
@@ -414,7 +415,7 @@ impl<K: KemCtx> BobResume<K> {
         Reply::send(self.crypto_len, true, payload_len).len
     }
 
-    pub fn create_reply<C: SymmetricCtx, S: SecretKey>(
+    pub fn write_reply<C: SymmetricCtx, S: SecretKey>(
         self,
         sym_ctx: &mut C,
         secret_key: S,
@@ -426,8 +427,10 @@ impl<K: KemCtx> BobResume<K> {
 
         /* KEM CIPHERTEXT HANDLING */
 
+        dest[0] = 1;
         dest[reply.kem_ciphertext].copy_from_slice(&kem_ciphertext);
-        symmetric.mix(sym_ctx, &kem_ciphertext[..]);
+        symmetric.mix(sym_ctx, &dest[reply.transcript]);
+
         symmetric.mix(sym_ctx, &shared_secret[..]);
 
         /* PAYLOAD HANDLING */
@@ -444,7 +447,7 @@ impl<K: KemCtx> BobResume<K> {
 }
 
 impl<K: KemCtx> BobFull<K> {
-    pub fn get_crypto_len(&self) -> FullCryptoLen {
+    pub fn crypto_len(&self) -> FullCryptoLen {
         self.crypto_len
     }
 
@@ -452,14 +455,17 @@ impl<K: KemCtx> BobFull<K> {
         Reply::send(self.crypto_len, false, payload_len).len
     }
 
-    pub fn create_reply<C: SymmetricCtx>(self, sym_ctx: &mut C, insecure_payload: &[u8], dest: &mut [u8]) -> BobReply {
+    pub fn write_reply<C: SymmetricCtx>(self, sym_ctx: &mut C, insecure_payload: &[u8], dest: &mut [u8]) -> BobReply {
         let Self { mut symmetric, shared_secret, kem_ciphertext, crypto_len } = self;
         let reply = Reply::send(self.crypto_len, false, insecure_payload.len());
 
+
         /* KEM CIPHERTEXT HANDLING */
 
+        dest[0] = 0;
         dest[reply.kem_ciphertext].copy_from_slice(&kem_ciphertext);
-        symmetric.mix(sym_ctx, &kem_ciphertext[..]);
+        symmetric.mix(sym_ctx, &dest[reply.transcript]);
+
         symmetric.mix(sym_ctx, &shared_secret[..]);
 
         /* PAYLOAD HANDLING */
@@ -472,7 +478,7 @@ impl<K: KemCtx> BobFull<K> {
 }
 
 impl BobReply {
-    pub fn get_crypto_len(&self) -> FullCryptoLen {
+    pub fn crypto_len(&self) -> FullCryptoLen {
         self.crypto_len
     }
 
@@ -513,7 +519,7 @@ impl BobReply {
 }
 
 impl BobConfirm {
-    pub fn get_crypto_len(&self) -> FullCryptoLen {
+    pub fn crypto_len(&self) -> FullCryptoLen {
         self.crypto_len
     }
 
@@ -527,7 +533,7 @@ impl BobConfirm {
         .len
     }
 
-    pub fn create_finalize<C: SymmetricCtx, S: SecretKey>(
+    pub fn write_finalize<C: SymmetricCtx, S: SecretKey>(
         self,
         sym_ctx: &mut C,
         secret_key: S,
