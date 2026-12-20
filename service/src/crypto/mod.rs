@@ -1,8 +1,8 @@
 mod algorithms;
 pub use algorithms::*;
 
-mod sign;
-pub use sign::*;
+mod public_key;
+pub use public_key::*;
 
 mod identity;
 pub use identity::*;

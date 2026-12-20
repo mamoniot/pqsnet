@@ -1,6 +1,7 @@
 use std::net::SocketAddr;
 
 use arrayvec::ArrayVec;
+use psqnet_transport::AliceInit;
 
 pub enum Route {
     Udp(SocketAddr),
@@ -8,7 +9,7 @@ pub enum Route {
 }
 
 pub enum PeerState {
-    // Init(AliceState),
+    // AliceInit(AliceInit),
     // Tcp(SocketAddr),
 }
 

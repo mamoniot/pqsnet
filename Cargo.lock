@@ -185,6 +185,7 @@ version = "0.1.0"
 dependencies = [
  "arrayvec",
  "constant_time_eq",
+ "psqnet_transport",
  "rusqlite",
 ]
 

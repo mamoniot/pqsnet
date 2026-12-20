@@ -1,11 +1,9 @@
 use constant_time_eq::constant_time_eq_64;
 
-pub const COLLISION_RESISITANCE_NIST3_LEN: usize = 32;
-pub const COLLISION_RESISITANCE_NIST4_LEN: usize = 48;
-pub const COLLISION_RESISITANCE_NIST5_LEN: usize = 64;
+use psqnet_transport::NIST_CATEGORY_5_HASH_LEN;
 
 #[derive(Clone, Copy)]
-pub struct PublicId([u8; COLLISION_RESISITANCE_NIST5_LEN]);
+pub struct PublicId([u8; Self::LEN]);
 
 pub struct PublicKey {
     id: PublicId,
@@ -22,7 +20,7 @@ pub enum DecodeError {
 }
 
 impl PublicId {
-    pub const LEN: usize = COLLISION_RESISITANCE_NIST5_LEN;
+    pub const LEN: usize = NIST_CATEGORY_5_HASH_LEN;
 
     pub fn try_from_bytes(buf: &[u8]) -> Option<Self> {
         buf.try_into().ok().map(Self)
@@ -44,7 +42,7 @@ impl PartialEq for PublicId {
 
 impl std::hash::Hash for PublicId {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        (self.0[..COLLISION_RESISITANCE_NIST3_LEN]).hash(state);
+        self.0.hash(state);
     }
 }
 
@@ -67,16 +65,16 @@ impl PublicKey {
         todo!()
     }
 
-    pub fn decode_known_id(&self, id: PublicId, encoding: &[u8]) -> Result<(Self, usize), DecodeError> {
+    pub fn decode_known_id(&self, id: PublicId, encoding: &[u8]) -> Result<Self, DecodeError> {
         todo!()
     }
 
-    pub fn decode(&self, encoding: &[u8]) -> Result<(Self, usize), DecodeError> {
+    pub fn decode(&self, encoding: &[u8]) -> Result<Self, DecodeError> {
         todo!()
     }
 
     pub fn id(&self) -> PublicId {
-        todo!()
+        self.id
     }
 
     pub fn encode(&self, dest: &mut [u8]) -> usize {

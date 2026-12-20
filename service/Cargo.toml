@@ -9,8 +9,8 @@ path = "src/lib.rs"
 
 
 [dependencies]
+psqnet_transport = { path = "../transport", features = ["std"]}
 constant_time_eq = { version = "*" }
-# psqnet_transport = { path = "../transport", features = ["std"]}
 arrayvec = { features = ["std", "serde"], version = "*"}
 # smallvec = { features = ["union", "serde"], version = "*"}
 # rand = { version = "*" }

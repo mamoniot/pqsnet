@@ -160,7 +160,7 @@ impl<K: KemCtx, P: PublicKey> AliceInit<K, P> {
         kem_ctx: &mut K,
         message: &mut [u8],
     ) -> Result<AliceReply<P>, Error> {
-        /* HANDSHAKE TYPE HANDLING */
+        /* RESUMPTION HANDLING */
 
         let is_resumption = match message.first() {
             Some(0) => false,
