@@ -2,6 +2,8 @@ use constant_time_eq::constant_time_eq_64;
 
 use psqnet_transport::NIST_CATEGORY_5_HASH_LEN;
 
+use crate::crypto::mldsa87;
+
 #[derive(Clone, Copy)]
 pub struct PublicId([u8; Self::LEN]);
 
@@ -50,14 +52,14 @@ impl Eq for PublicId {}
 
 impl PublicKey {
     pub fn encoding_len(&self) -> usize {
-        match self.key {
-            SupportedPublicKey::MlDsa87() => todo!(),
+        match &self.key {
+            SupportedPublicKey::MlDsa87() => mldsa87::PUBLIC_KEY_LEN,
         }
     }
 
     pub fn sign_len(&self) -> usize {
         match self.key {
-            SupportedPublicKey::MlDsa87() => todo!(),
+            SupportedPublicKey::MlDsa87() => mldsa87::SIGN_LEN,
         }
     }
 

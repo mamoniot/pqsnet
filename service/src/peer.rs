@@ -9,7 +9,7 @@ pub enum Route {
 }
 
 pub enum PeerState {
-    // AliceInit(AliceInit),
+    AliceInit(AliceInit),
     // Tcp(SocketAddr),
 }
 
