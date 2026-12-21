@@ -1,3 +1,5 @@
+use psqnet_transport::NIST_CATEGORY_5_LEN;
+
 use crate::{
     address::ExternalEndpoint,
     crypto::{AllowedAlgorithms, NetId},
@@ -5,12 +7,12 @@ use crate::{
 };
 
 pub struct InviteCode {
-    passcode: [u8; 32],
-    net_id: NetId,
-    tags: Vec<DeviceTag>,
+    pub passcode: [u8; NIST_CATEGORY_5_LEN],
+    pub net_id: NetId,
+    pub tags: Vec<DeviceTag>,
     /// The device authenticates the entrance node from a certificate issued by the network key.
     /// The entrance node is responsible for relaying the device to a network admin so it can be
     /// added to the network.
-    pub(crate) entrance_endpoint: Vec<ExternalEndpoint>,
-    algorithms: AllowedAlgorithms,
+    pub entrance_endpoint: Vec<ExternalEndpoint>,
+    pub algorithms: AllowedAlgorithms,
 }

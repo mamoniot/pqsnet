@@ -12,6 +12,8 @@ path = "src/lib.rs"
 psqnet_transport = { path = "../transport", features = ["std"]}
 constant_time_eq = { version = "*" }
 arrayvec = { features = ["std", "serde"], version = "*"}
+bytes = { version = "*" }
+rand = { version = "*" }
 # smallvec = { features = ["union", "serde"], version = "*"}
 # rand = { version = "*" }
 # bytemuck = "*"
@@ -21,7 +23,6 @@ arrayvec = { features = ["std", "serde"], version = "*"}
 # cbor4ii = { features = ["use_std", "serde1"], version = "*" }
 # serde = { features = ["derive"], version = "*" }
 # serde_bytes = "*"
-# bytes = "*"
 # tokio = { features = ["sync"], version = "*" }
 # tracing = { version = "*" }
 # arc-swap = { version = "*" }

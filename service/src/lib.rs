@@ -1,3 +1,5 @@
+pub mod varint;
+
 pub mod crypto;
 
 pub mod address;

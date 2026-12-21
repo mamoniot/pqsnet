@@ -64,15 +64,15 @@ pub struct BobConfirm {
 
 /* ALICE HANDSHAKE */
 
+pub fn initialize_len(crypto_len: AliceCryptoLen) -> usize {
+    Initialize::send(crypto_len, false, 0).len
+}
+
+pub fn resume_len(crypto_len: FullCryptoLen, payload_len: usize) -> usize {
+    Initialize::send(*crypto_len, true, payload_len).len
+}
+
 impl<K: KemCtx, P: PublicKey> AliceInit<K, P> {
-    pub fn initialize_len(crypto_len: AliceCryptoLen) -> usize {
-        Initialize::send(crypto_len, false, 0).len
-    }
-
-    pub fn resume_len(crypto_len: FullCryptoLen, payload_len: usize) -> usize {
-        Initialize::send(*crypto_len, true, payload_len).len
-    }
-
     pub fn initialize<C: SymmetricCtx>(
         sym_ctx: &mut C,
         kem_ctx: &mut K,
@@ -458,7 +458,6 @@ impl<K: KemCtx> BobFull<K> {
     pub fn write_reply<C: SymmetricCtx>(self, sym_ctx: &mut C, insecure_payload: &[u8], dest: &mut [u8]) -> BobReply {
         let Self { mut symmetric, shared_secret, kem_ciphertext, crypto_len } = self;
         let reply = Reply::send(self.crypto_len, false, insecure_payload.len());
-
 
         /* KEM CIPHERTEXT HANDLING */
 

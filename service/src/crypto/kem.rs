@@ -1,36 +1,71 @@
 use arrayvec::ArrayVec;
 
+use crate::crypto::{RecognizedAlgorithmId, mlkem1024};
 
-const MAX_ENCAPSULATION_KEY_LEN: usize = 0;
+const MAX_ENCAPSULATION_KEY_LEN: usize = mlkem1024::ENCAPSULATION_KEY_LEN;
+const MAX_CIPHERTEXT_LEN: usize = mlkem1024::CIPHERTEXT_LEN;
+const MAX_SHARED_SECRET_LEN: usize = mlkem1024::SHARED_SECRET_LEN;
 
-const MAX_CIPHERTEXT_LEN: usize = 0;
-
-const MAX_SHARED_SECRET_LEN: usize = 0;
-
-pub enum KemCtx {
-    MlKem1024()
+pub enum SupportedKem {
+    MlKem1024,
 }
 
-pub struct DecapsulationKey {}
+pub enum SupportedKemKey {
+    MlKem1024(mlkem1024::DecapsulationKey),
+}
 
-impl psqnet_transport::KemCtx for KemCtx {
-    type DecapsulationKey = DecapsulationKey;
+pub(super) type EncapsulationKey = ArrayVec<u8, MAX_ENCAPSULATION_KEY_LEN>;
 
-    type EncapsulationKey = ArrayVec<u8, MAX_ENCAPSULATION_KEY_LEN>;
+pub(super) type Ciphertext = ArrayVec<u8, MAX_ENCAPSULATION_KEY_LEN>;
 
-    type Ciphertext = ArrayVec<u8, MAX_CIPHERTEXT_LEN>;
+pub(super) type SharedSecret = ArrayVec<u8, MAX_SHARED_SECRET_LEN>;
 
-    type SharedSecret = ArrayVec<u8, MAX_SHARED_SECRET_LEN>;
+impl psqnet_transport::KemCtx for SupportedKem {
+    type DecapsulationKey = SupportedKemKey;
+
+    type EncapsulationKey = EncapsulationKey;
+
+    type Ciphertext = Ciphertext;
+
+    type SharedSecret = SharedSecret;
 
     fn generate(&mut self) -> (Self::EncapsulationKey, Self::DecapsulationKey) {
-        todo!()
+        match self {
+            SupportedKem::MlKem1024 => mlkem1024::generate(),
+        }
     }
 
     fn encapsulate(&mut self, encapsulation_key: &[u8]) -> Option<(Self::Ciphertext, Self::SharedSecret)> {
-        todo!()
+        match self {
+            SupportedKem::MlKem1024 => mlkem1024::encapsulate(encapsulation_key),
+        }
     }
 
     fn decapsulate(&mut self, key: Self::DecapsulationKey, ciphertext: &mut [u8]) -> Option<Self::SharedSecret> {
-        todo!()
+        match key {
+            SupportedKemKey::MlKem1024(mut decapsulation_key) => decapsulation_key.decapsulate(ciphertext),
+        }
+    }
+}
+
+impl SupportedKem {
+    pub fn encapsulation_key_len(&self) -> usize {
+        match self {
+            SupportedKem::MlKem1024 => mlkem1024::ENCAPSULATION_KEY_LEN,
+        }
+    }
+
+    pub fn ciphertext_len(&self) -> usize {
+        match self {
+            SupportedKem::MlKem1024 => mlkem1024::CIPHERTEXT_LEN,
+        }
+    }
+}
+
+impl From<&SupportedKem> for RecognizedAlgorithmId {
+    fn from(value: &SupportedKem) -> Self {
+        match value {
+            SupportedKem::MlKem1024 => RecognizedAlgorithmId::MlKem1024,
+        }
     }
 }

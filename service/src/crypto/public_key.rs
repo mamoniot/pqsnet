@@ -13,7 +13,7 @@ pub struct PublicKey {
 }
 
 enum SupportedPublicKey {
-    MlDsa87(),
+    MlDsa87(mldsa87::PublicKey),
 }
 
 pub enum DecodeError {
@@ -53,13 +53,13 @@ impl Eq for PublicId {}
 impl PublicKey {
     pub fn encoding_len(&self) -> usize {
         match &self.key {
-            SupportedPublicKey::MlDsa87() => mldsa87::PUBLIC_KEY_LEN,
+            SupportedPublicKey::MlDsa87(_) => mldsa87::PUBLIC_KEY_LEN,
         }
     }
 
     pub fn sign_len(&self) -> usize {
         match self.key {
-            SupportedPublicKey::MlDsa87() => mldsa87::SIGN_LEN,
+            SupportedPublicKey::MlDsa87(_) => mldsa87::SIGN_LEN,
         }
     }
 
@@ -92,5 +92,13 @@ impl PublicKey {
 impl PartialEq for PublicKey {
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
+    }
+}
+
+impl psqnet_transport::PublicKey for PublicKey {
+    fn verify(&mut self, domain: &[u8], data: &[u8], sign: &[u8]) -> bool {
+        match &mut self.key {
+            SupportedPublicKey::MlDsa87(key) => key.verify(domain, data, sign),
+        }
     }
 }

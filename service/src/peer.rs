@@ -1,7 +1,10 @@
 use std::net::SocketAddr;
 
 use arrayvec::ArrayVec;
-use psqnet_transport::AliceInit;
+use bytes::Bytes;
+use psqnet_transport::{AliceConfirm, AliceInit};
+
+use crate::crypto::{PublicKey, SupportedKem};
 
 pub enum Route {
     Udp(SocketAddr),
@@ -9,8 +12,13 @@ pub enum Route {
 }
 
 pub enum PeerState {
-    AliceInit(AliceInit),
-    // Tcp(SocketAddr),
+    AliceInit {
+        handshake: AliceInit<SupportedKem, PublicKey>,
+        full_message: Bytes,
+    },
+    AliceConfirm {
+        handshake: AliceConfirm,
+    },
 }
 
 pub struct Peer {
