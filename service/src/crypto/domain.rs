@@ -1,1 +1,0 @@
-pub const HANDSHAKE_AAD_SALT: &[u8; 14] = b"PSQNET_SERVICE";

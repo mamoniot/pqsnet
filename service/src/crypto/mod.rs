@@ -10,9 +10,6 @@ pub use public_key::*;
 mod rng;
 pub use rng::*;
 
-mod domain;
-pub use domain::*;
-
 mod symmetric;
 pub use symmetric::*;
 

@@ -14,17 +14,17 @@ constant_time_eq = { version = "*" }
 arrayvec = { features = ["std", "serde"], version = "*"}
 bytes = { version = "*" }
 rand = { version = "*" }
-# smallvec = { features = ["union", "serde"], version = "*"}
-# rand = { version = "*" }
+smallvec = { features = ["union", "serde"], version = "*"}
+dashmap = { features = [], version = "*"}
 # bytemuck = "*"
-# dashmap = { features = ["raw-api"], version = "*"}
 # zeroize = "*"
 # hex-literal = "*"
 # cbor4ii = { features = ["use_std", "serde1"], version = "*" }
-# serde = { features = ["derive"], version = "*" }
-# serde_bytes = "*"
-# tokio = { features = ["sync"], version = "*" }
-# tracing = { version = "*" }
+serde = { features = ["derive"], version = "*" }
+serde_bytes = "*"
+tokio = { features = ["sync", "net", "rt", "time"], version = "*" }
+tracing = { version = "*" }
+crossbeam = { version = "*" }
 # arc-swap = { version = "*" }
 rusqlite = { version = "*" }
 

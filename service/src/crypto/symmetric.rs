@@ -1,4 +1,4 @@
-use psqnet_transport::{CHAINING_KEY_LEN, CIPHER_KEY_LEN, SymmetricCtx};
+use psqnet_transport::{CIPHER_KEY_LEN, SymmetricCtx};
 
 use crate::crypto::RecognizedAlgorithmId;
 
@@ -19,7 +19,7 @@ impl SymmetricCtx for SupportedCipher {
         }
     }
 
-    fn kdf(&mut self, domain: u8, chaining_key: &[u8; CHAINING_KEY_LEN], key_material: &[u8], dest: &mut [u8]) {
+    fn kdf(&mut self, domain: u8, chaining_key: &[u8], key_material: &[u8], dest: &mut [u8]) {
         todo!()
     }
 }

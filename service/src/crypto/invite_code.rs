@@ -13,6 +13,6 @@ pub struct InviteCode {
     /// The device authenticates the entrance node from a certificate issued by the network key.
     /// The entrance node is responsible for relaying the device to a network admin so it can be
     /// added to the network.
-    pub entrance_endpoint: Vec<ExternalEndpoint>,
+    pub entrance_endpoints: Vec<ExternalEndpoint>,
     pub algorithms: AllowedAlgorithms,
 }

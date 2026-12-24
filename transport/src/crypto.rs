@@ -54,7 +54,7 @@ pub trait SymmetricCtx {
     #[must_use]
     fn decrypt_in_place(&mut self, key: &[u8; CIPHER_KEY_LEN], domain: u8, ciphertext_and_tag: &mut [u8]) -> bool;
 
-    fn kdf(&mut self, domain: u8, chaining_key: &[u8; CHAINING_KEY_LEN], key_material: &[u8], dest: &mut [u8]);
+    fn kdf(&mut self, domain: u8, chaining_key: &[u8], key_material: &[u8], dest: &mut [u8]);
 }
 
 pub trait KemCtx {

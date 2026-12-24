@@ -272,4 +272,11 @@ impl SymmetricKeys {
         let range = if self.is_alice { BOB_KEY_RANGE } else { ALICE_KEY_RANGE };
         (&self.buf[range]).try_into().unwrap()
     }
+
+    pub fn mix_aad<C: SymmetricCtx>(&self, ctx: &mut C, aad: &[u8]) -> Self {
+        let mut buf = Zeroizing::new([0; _]);
+        ctx.kdf(0, &self.buf[..], aad, &mut buf[..]);
+
+        Self { buf, is_alice: self.is_alice }
+    }
 }

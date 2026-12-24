@@ -73,8 +73,8 @@ pub fn varu16_write(buf: impl BufMut, value: u16) {
     varusize_write(buf, value as usize);
 }
 
-pub fn varu8_write(buf: impl BufMut, value: u8) {
-    varusize_write(buf, value as usize);
+pub fn varu8_write(mut buf: impl BufMut, value: u8) {
+    buf.put_u8(value);
 }
 
 macro_rules! impl_try_read {
