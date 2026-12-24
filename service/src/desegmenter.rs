@@ -1,23 +1,22 @@
 use std::{
     cell::UnsafeCell,
     ops::{DerefMut, Range},
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::Arc,
 };
 
-use crate::{device_policy::MIN_MTU, varint::*};
-
-const WIDTH: usize = usize::BITS as usize;
+use crate::{
+    bit_ring::{BitRing, RangeResult},
+    device_policy::MIN_MTU,
+    varint::*,
+};
 
 pub struct Desegmenter<M: DerefMut<Target = [u8]>> {
     mem: UnsafeCell<Option<M>>,
     len: usize,
-    total_set: AtomicUsize,
-    /// A bit-set array which is written to in little endian order.
-    set_segs: Vec<AtomicUsize>,
+    ring: BitRing,
 }
+
+const WORD_LEN: usize = 4;
 
 pub enum NewResult<M: DerefMut<Target = [u8]>> {
     Segmented(Desegmenter<M>),
@@ -27,122 +26,56 @@ pub enum NewResult<M: DerefMut<Target = [u8]>> {
     Invalid,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SegError {
     Segmented,
     Invalid,
+    Ignore,
+}
+
+#[derive(Clone)]
+pub struct Segmenter {
+    message: Arc<[u8]>,
+    max_packet_len: usize,
+}
+
+pub struct SegmentIter<'a> {
+    seg: &'a Segmenter,
+    i: usize,
+}
+
+fn write_exclusive_range<M: DerefMut<Target = [u8]>>(
+    mem: &UnsafeCell<Option<M>>,
+    seg: &[u8],
+    off: usize,
+    range: Range<usize>,
+) {
+    let mem = unsafe { (&mut *mem.get()).as_deref_mut().unwrap_unchecked() };
+    // In order to receive data that is not aligned to `WORD_LEN` we truncate this range.
+    let mem_range = range.start * WORD_LEN..(range.end * WORD_LEN).min(mem.len());
+    let seg_range = mem_range.start - off..mem_range.end - off;
+    mem[mem_range].copy_from_slice(&seg[seg_range]);
 }
 
 impl<M: DerefMut<Target = [u8]>> Desegmenter<M> {
-    /// This function only runs `f` on ranges of bytes that are contained in the current segment and
-    /// are not yet set in `self.mem`. It will also atomically mark those bytes as set.
-    /// This guarantees that between multiple threads, `f` will always be passed mutually-exclusive,
-    /// non-overlapping ranges of bytes of the full message.
-    ///
-    /// If `start` is set to `Some`, the current range may overrun into the next index of `set_segs`,
-    /// that range on index `idx` will be marked as set, but not have been passed to `f`.
-    /// Subsequent calls to `check_and_set_bits` will correctly use argument `start` to aggregate
-    /// ranges that span more than one index into one call to `f`.
-    fn check_and_set_bits(
-        &self,
-        idx: usize,
-        seg_bits: usize,
-        start: &mut Option<usize>,
-        f: &mut impl FnMut(Range<usize>),
-    ) {
-        // If `f` is only called on non-overlapping ranges,
-        // writes to `self.mem` will never be overlapping.
-        // If `f` is only called on non-overlapping ranges (and no range overflows `self.len`),
-        // `self.total_set` can only atomically sum to `self.len` exactly once.
-        // Since `self.total_set` is summed with `AcqRel` ordering, all writes to `self.mem` will
-        // be visible to the one thread which summed `self.total_set` to `self.len`.
-        // `Relaxed` ordering is sufficient to guarantee that `f` is only called on non-overlapping
-        // ranges. Therefore this `fetch_or` can have `Relaxed` ordering.
-        let pre_bits = self.set_segs[idx].fetch_or(seg_bits, Ordering::Relaxed);
-        let base = idx * WIDTH;
-
-        let mut set_bits = !pre_bits & seg_bits;
-
-        while let Some(i) = set_bits.lowest_one().map(|i| i as usize) {
-            // This utilizes carries to count set ranges.
-            let carried_bits = set_bits.wrapping_add(1 << i);
-            if let Some(j) = carried_bits.lowest_one().map(|i| i as usize) {
-                set_bits &= usize::MAX << j;
-                if i == 0 {
-                    let cur_start = start.take().unwrap_or(base);
-                    f(cur_start..base + j);
-                } else {
-                    if let Some(start) = start.take() {
-                        f(start..base);
-                    }
-                    f(base + i..base + j);
-                }
-            } else {
-                if i == 0 {
-                    start.get_or_insert(base);
-                } else {
-                    if let Some(start) = start.take() {
-                        f(start..base);
-                    }
-                    *start = Some(base + i);
-                }
-                break;
-            }
-        }
-    }
-
-    fn run_over_unset_ranges(&self, range: Range<usize>, mut f: impl FnMut(Range<usize>)) {
-        debug_assert!(range.end <= self.len);
-
-        let seg_off_idx = range.start / WIDTH;
-        let seg_off_rem = range.start % WIDTH;
-        let seg_end_idx = (range.end - 1) / WIDTH;
-        let seg_end_rem = (range.end - 1) % WIDTH;
-
-        let seg_off_set = usize::MAX << seg_off_rem;
-        let seg_end_set = usize::MAX >> (WIDTH - seg_end_rem - 1);
-
-        let mut start = None;
-        if seg_off_idx == seg_end_idx {
-            self.check_and_set_bits(seg_off_idx, seg_off_set & seg_end_set, &mut start, &mut f);
-        } else {
-            self.check_and_set_bits(seg_off_idx, seg_off_set, &mut start, &mut f);
-
-            for k in seg_off_idx + 1..seg_end_idx - 1 {
-                self.check_and_set_bits(k, usize::MAX, &mut start, &mut f);
-            }
-
-            self.check_and_set_bits(seg_end_idx, seg_end_set, &mut start, &mut f);
-        }
-
-        if let Some(start) = start {
-            f(start..range.end)
-        }
-    }
-
-    fn recv_inner(&self, packet: &[u8], idx: &mut usize, off: usize, seg_len: usize) -> Option<M> {
-        let mut cur_total_set = 0;
-        self.run_over_unset_ranges(off..off + seg_len, |r| {
-            let mem = unsafe { (&mut *self.mem.get()).as_deref_mut().unwrap_unchecked() };
-            mem[r.clone()].copy_from_slice(&packet[*idx + r.start - off..*idx + r.end - off]);
-
-            cur_total_set += r.end - r.start;
+    fn recv_mut_inner(
+        &mut self,
+        packet: &[u8],
+        idx: &mut usize,
+        off: usize,
+        seg_word_len: usize,
+    ) -> Result<M, SegError> {
+        let res = self.ring.try_insert_range_mut(off..off + seg_word_len, |r| {
+            write_exclusive_range(&self.mem, &packet[*idx..], off, r);
         });
 
-        *idx += seg_len;
+        *idx += seg_word_len * WORD_LEN;
 
-        // `AcqRel` is the correct ordering, it guarantees that the lucky thread which finishes
-        // desegmentation will see all writes to `self.mem` as those writes are always ordered
-        // before this `fetch_add`.
-        let pre_total_set = self.total_set.fetch_add(cur_total_set, Ordering::AcqRel);
-        if cur_total_set > 0 && pre_total_set + cur_total_set == self.len {
-            Some(unsafe { (&mut *self.mem.get()).take().unwrap_unchecked() })
-        } else {
-            None
+        match res {
+            RangeResult::Ok => Err(SegError::Segmented),
+            RangeResult::Completed => Ok(unsafe { (&mut *self.mem.get()).take().unwrap_unchecked() }),
+            RangeResult::TooLarge => Err(SegError::Ignore),
         }
-    }
-
-    fn recv_mut_inner(&mut self, packet: &[u8], idx: &mut usize, off: usize, seg_len: usize) -> Option<M> {
-        self.recv_inner(packet, idx, off, seg_len)
     }
 
     /// Message Segment {
@@ -153,11 +86,11 @@ impl<M: DerefMut<Target = [u8]>> Desegmenter<M> {
     /// }
     /// If this function returns `Some` then `idx` will be set to the start of the data section of
     /// the current segment within this packet.
-    /// If this function returns `None` then `idx` may have been incremented by any amount such that
-    /// `*idx <= packet.len()`.
+    /// If this function returns `None` then `idx` may have been incremented, but only by any amount
+    /// such that `*idx <= packet.len()`.
     ///
-    /// This function guarantees that its return values cannot cause arithmetic or buffer overflow
-    /// when used as intended.
+    /// `seg_word_len` is allowed to be above the length of mem because it is clamped during the
+    /// call to `try_insert_range`.
     #[inline]
     fn read_header(
         packet: &[u8],
@@ -174,13 +107,18 @@ impl<M: DerefMut<Target = [u8]>> Desegmenter<M> {
 
         let off = if has_off { varusize_try_read(packet, idx)? } else { 0 };
 
-        let rem_len = packet.len() - *idx;
+        let seg_word_len;
         let seg_len;
         if is_terminator {
-            seg_len = rem_len
+            // We ignore any padding in the packet that goes above the word len above.
+            seg_word_len = (packet.len() - *idx) / WORD_LEN;
+            seg_len = seg_word_len * WORD_LEN;
         } else {
-            seg_len = varusize_try_read(packet, idx)?;
-            if seg_len > rem_len {
+            seg_word_len = varusize_try_read(packet, idx)?;
+            debug_assert_eq!(WORD_LEN, 4, "the word length must be 4 to guarantee no mult overflow");
+            seg_len = seg_word_len * WORD_LEN;
+            // Avoid packet buffer overflow.
+            if idx.checked_add(seg_len)? > packet.len() {
                 return None;
             }
         }
@@ -193,7 +131,7 @@ impl<M: DerefMut<Target = [u8]>> Desegmenter<M> {
             return None;
         }
 
-        Some((off, seg_len, message_len))
+        Some((off, seg_word_len, message_len))
     }
 
     pub fn recv(
@@ -204,7 +142,7 @@ impl<M: DerefMut<Target = [u8]>> Desegmenter<M> {
         has_off: bool,
         is_terminator: bool,
     ) -> Result<M, SegError> {
-        let (off, seg_len, message_len) =
+        let (off, seg_word_len, message_len) =
             Self::read_header(packet, idx, has_len, has_off, is_terminator).ok_or(SegError::Invalid)?;
 
         if let Some(message_len) = message_len
@@ -213,7 +151,17 @@ impl<M: DerefMut<Target = [u8]>> Desegmenter<M> {
             return Err(SegError::Invalid);
         }
 
-        self.recv_inner(packet, idx, off, seg_len).ok_or(SegError::Segmented)
+        let res = self.ring.try_insert_range(off..off + seg_word_len, |r| {
+            write_exclusive_range(&self.mem, &packet[*idx..], off, r);
+        });
+
+        *idx += seg_word_len * WORD_LEN;
+
+        match res {
+            RangeResult::Ok => Err(SegError::Segmented),
+            RangeResult::Completed => Ok(unsafe { (&mut *self.mem.get()).take().unwrap_unchecked() }),
+            RangeResult::TooLarge => Err(SegError::Ignore),
+        }
     }
 
     pub fn recv_mut(
@@ -234,7 +182,6 @@ impl<M: DerefMut<Target = [u8]>> Desegmenter<M> {
         }
 
         self.recv_mut_inner(packet, idx, off, seg_len)
-            .ok_or(SegError::Segmented)
     }
 
     pub fn try_new(
@@ -261,17 +208,14 @@ impl<M: DerefMut<Target = [u8]>> Desegmenter<M> {
                 };
                 debug_assert_eq!(mem.len(), message_len, "incorrect allocation length");
 
-                let mut set_segs = Vec::new();
-                set_segs.resize_with(mem.len().div_ceil(WIDTH), || AtomicUsize::new(0));
                 let mut ret = Self {
                     mem: UnsafeCell::new(Some(mem)),
                     len: message_len,
-                    total_set: AtomicUsize::new(0),
-                    set_segs,
+                    ring: BitRing::new(message_len),
                 };
 
-                let _a = ret.recv_mut_inner(packet, idx, off, seg_len);
-                debug_assert!(_a.is_none());
+                let _res = ret.recv_mut_inner(packet, idx, off, seg_len);
+                debug_assert!(_res.is_err());
 
                 NewResult::Segmented(ret)
             }
@@ -301,17 +245,6 @@ impl<M: DerefMut<Target = [u8]>> Desegmenter<M> {
             Err(SegError::Segmented)
         }
     }
-}
-
-#[derive(Clone)]
-pub struct Segmenter {
-    message: Arc<[u8]>,
-    max_packet_len: usize,
-}
-
-pub struct SegmentIter<'a> {
-    seg: &'a Segmenter,
-    i: usize,
 }
 
 impl Segmenter {
@@ -374,7 +307,7 @@ impl<'a> IntoIterator for &'a Segmenter {
     type IntoIter = SegmentIter<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
-        SegmentIter { seg: &self, i: 0 }
+        SegmentIter { seg: self, i: 0 }
     }
 }
 
