@@ -1,4 +1,4 @@
-use crate::crypto::RecognizedAlgorithmId;
+use crate::crypto::{AlgNo, ML_DSA_87};
 
 /// The size in bytes of a ML-DSA-87 Public Key.
 pub const MLDSA87_PUBLIC_KEY_LEN: usize = 2592;
@@ -23,10 +23,10 @@ impl SupportedSecretKey {
     }
 }
 
-impl From<&SupportedSecretKey> for RecognizedAlgorithmId {
+impl From<&SupportedSecretKey> for AlgNo {
     fn from(value: &SupportedSecretKey) -> Self {
         match value {
-            SupportedSecretKey::MlDsa87() => RecognizedAlgorithmId::MlDsa87,
+            SupportedSecretKey::MlDsa87() => ML_DSA_87,
         }
     }
 }

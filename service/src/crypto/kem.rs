@@ -1,6 +1,6 @@
 use arrayvec::ArrayVec;
 
-use crate::crypto::{RecognizedAlgorithmId, mlkem1024};
+use crate::crypto::{AlgNo, ML_KEM_1024, mlkem1024};
 
 const MAX_ENCAPSULATION_KEY_LEN: usize = mlkem1024::ENCAPSULATION_KEY_LEN;
 const MAX_CIPHERTEXT_LEN: usize = mlkem1024::CIPHERTEXT_LEN;
@@ -62,10 +62,21 @@ impl SupportedKem {
     }
 }
 
-impl From<&SupportedKem> for RecognizedAlgorithmId {
+impl From<&SupportedKem> for AlgNo {
     fn from(value: &SupportedKem) -> Self {
         match value {
-            SupportedKem::MlKem1024 => RecognizedAlgorithmId::MlKem1024,
+            SupportedKem::MlKem1024 => ML_KEM_1024,
         }
+    }
+}
+
+impl TryFrom<AlgNo> for SupportedKem {
+    type Error = ();
+
+    fn try_from(value: AlgNo) -> Result<Self, Self::Error> {
+        Ok(match value {
+            ML_KEM_1024 => SupportedKem::MlKem1024,
+            _ => return Err(()),
+        })
     }
 }

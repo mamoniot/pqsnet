@@ -3,10 +3,7 @@ use std::net::SocketAddr;
 use arrayvec::ArrayVec;
 use psqnet_transport::{AliceConfirm, AliceInit};
 
-use crate::{
-    crypto::{PublicKey, SupportedKem},
-    desegmenter::Segmenter,
-};
+use crate::crypto::{PublicKey, SupportedKem};
 
 pub type Routes = ArrayVec<Route, 16>;
 
@@ -18,7 +15,6 @@ pub enum Route {
 pub enum PeerState {
     AliceInit {
         handshake: AliceInit<SupportedKem, PublicKey>,
-        segmenter: Segmenter,
     },
     AliceConfirm {
         handshake: AliceConfirm,

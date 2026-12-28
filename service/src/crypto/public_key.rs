@@ -2,7 +2,7 @@ use constant_time_eq::constant_time_eq_64;
 
 use psqnet_transport::NIST_CATEGORY_5_HASH_LEN;
 
-use crate::crypto::mldsa87;
+use crate::crypto::{AlgNo, ML_DSA_87, mldsa87};
 
 #[derive(Clone, Copy)]
 pub struct PublicId([u8; Self::LEN]);
@@ -86,6 +86,13 @@ impl PublicKey {
     #[must_use]
     pub fn verify(&self, ctx: &[u8], data: &[u8], sign: &[u8]) -> bool {
         todo!()
+    }
+
+    pub fn lens(algorithm_id: AlgNo) -> Option<(usize, usize)> {
+        Some(match algorithm_id {
+            ML_DSA_87 => (mldsa87::PUBLIC_KEY_LEN, mldsa87::SIGN_LEN),
+            _ => return None,
+        })
     }
 }
 

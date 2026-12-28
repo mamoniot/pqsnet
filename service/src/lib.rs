@@ -4,6 +4,8 @@ pub mod crypto;
 
 pub mod protocol;
 
+pub mod bit_ring;
+
 pub mod desegmenter;
 
 pub mod address;
@@ -17,5 +19,3 @@ pub mod peer;
 pub mod device_policy;
 
 pub mod device;
-
-pub mod bit_ring;

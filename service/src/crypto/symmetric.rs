@@ -1,26 +1,28 @@
-use psqnet_transport::{CIPHER_KEY_LEN, SymmetricCtx};
+use psqnet_transport::{CIPHER_KEY_LEN, DOMAIN_LEN, KDF_OUTPUT_LEN, KdfCtx, SymmetricCtx};
 
-use crate::crypto::RecognizedAlgorithmId;
+use crate::crypto::{AES_256_GCM, AlgNo};
 
 pub enum SupportedCipher {
     Aes256Gcm(),
 }
 
 impl SymmetricCtx for SupportedCipher {
-    fn encrypt_in_place(&mut self, key: &[u8; CIPHER_KEY_LEN], domain: u8, plaintext_and_tag: &mut [u8]) {
+    fn encrypt_in_place(&mut self, key: &[u8; CIPHER_KEY_LEN], domain: u8, aad: &[u8], plaintext_and_tag: &mut [u8]) {
         match self {
             SupportedCipher::Aes256Gcm() => todo!(),
         }
     }
 
-    fn decrypt_in_place(&mut self, key: &[u8; CIPHER_KEY_LEN], domain: u8, ciphertext_and_tag: &mut [u8]) -> bool {
+    fn decrypt_in_place(&mut self, key: &[u8; CIPHER_KEY_LEN], domain: u8, aad: &[u8], ciphertext_and_tag: &mut [u8]) -> bool {
         match self {
             SupportedCipher::Aes256Gcm() => todo!(),
         }
     }
+}
 
-    fn kdf(&mut self, domain: u8, chaining_key: &[u8], key_material: &[u8], dest: &mut [u8]) {
-        todo!()
+impl KdfCtx for SupportedCipher {
+    fn kdf(&mut self, domain: &[u8; DOMAIN_LEN], key_material: &[u8]) -> [u8; KDF_OUTPUT_LEN] {
+        todo!("shake256")
     }
 }
 
@@ -32,10 +34,21 @@ impl SupportedCipher {
     }
 }
 
-impl From<&SupportedCipher> for RecognizedAlgorithmId {
+impl From<&SupportedCipher> for AlgNo {
     fn from(value: &SupportedCipher) -> Self {
         match value {
-            SupportedCipher::Aes256Gcm() => RecognizedAlgorithmId::Aes256Gcm,
+            SupportedCipher::Aes256Gcm() => AES_256_GCM,
         }
+    }
+}
+
+impl TryFrom<AlgNo> for SupportedCipher {
+    type Error = ();
+
+    fn try_from(value: AlgNo) -> Result<Self, Self::Error> {
+        Ok(match value {
+            AES_256_GCM => SupportedCipher::Aes256Gcm(),
+            _ => return Err(()),
+        })
     }
 }

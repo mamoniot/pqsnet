@@ -6,7 +6,6 @@ use std::{
 
 use crate::{
     bit_ring::{BitRing, RangeResult},
-    device_policy::MIN_MTU,
     varint::*,
 };
 
@@ -16,12 +15,11 @@ pub struct Desegmenter<M: DerefMut<Target = [u8]>> {
     ring: BitRing,
 }
 
-const WORD_LEN: usize = 4;
+pub const WORD_LEN: usize = 4;
 
 pub enum NewResult<M: DerefMut<Target = [u8]>> {
     Segmented(Desegmenter<M>),
     SingleSeg(Range<usize>),
-    MissingLen,
     AllocFailure,
     Invalid,
 }
@@ -31,17 +29,6 @@ pub enum SegError {
     Segmented,
     Invalid,
     Ignore,
-}
-
-#[derive(Clone)]
-pub struct Segmenter {
-    message: Arc<[u8]>,
-    max_packet_len: usize,
-}
-
-pub struct SegmentIter<'a> {
-    seg: &'a Segmenter,
-    i: usize,
 }
 
 fn write_exclusive_range<M: DerefMut<Target = [u8]>>(
@@ -220,7 +207,7 @@ impl<M: DerefMut<Target = [u8]>> Desegmenter<M> {
                 NewResult::Segmented(ret)
             }
         } else {
-            NewResult::MissingLen
+            NewResult::Invalid
         }
     }
 
@@ -247,74 +234,5 @@ impl<M: DerefMut<Target = [u8]>> Desegmenter<M> {
     }
 }
 
-impl Segmenter {
-    /// Creates a `Segmenter` that iterates over the given `message` broken up into packets that at most
-    /// `mtu` in length. Each of these packets contains a header and a segment of
-    /// `message`. This segmentation scheme is deterministic and allows a `Desegmenter` to
-    /// reconstruct the original message after receiving all packets from the return value `Segmenter`
-    pub fn new_handshake(mut message: Vec<u8>, header_len: usize, mtu: usize) -> Self {
-        let message_len = message.len() - header_len;
-        debug_assert!(mtu >= MIN_MTU);
-
-        let message_len_len = varusize_len(message_len);
-        let max_header_len = header_len + message_len_len + message_len_len;
-        debug_assert!(max_header_len < MIN_MTU);
-
-        let plpmtu = mtu - max_header_len;
-        let total_segs = message_len.div_ceil(plpmtu);
-        let max_packet_len = (message_len.div_ceil(total_segs) + max_header_len).min(mtu);
-
-        let full_len = max_packet_len * total_segs;
-        let mut seg_start = full_len - message_len;
-        message.resize(full_len, 0);
-        message.copy_within(header_len..header_len + message_len, seg_start);
-
-        let mut message_i = 0;
-        let mut seg_off = 0;
-
-        loop {
-            // Construct the header.
-            let message_j = message_i + max_packet_len;
-            message.copy_within(0..header_len, message_i);
-            message_i += header_len;
-            varusize_write(&mut message[message_i..], message_len);
-            message_i += message_len_len;
-            varusize_write(&mut message[message_i..], seg_off);
-            message_i += varusize_len(seg_off);
-
-            // Affix the body.
-            let seg_len = message_j - message_i;
-            let seg_end = seg_start + seg_len;
-            if seg_end >= message.len() {
-                let seg_rem = message.len() - seg_start;
-
-                message.copy_within(seg_start.., message_i);
-                message.resize(message_i + seg_rem, 0);
-                return Self { message: message.into(), max_packet_len };
-            } else {
-                message.copy_within(seg_start..seg_end, message_i);
-                message_i = message_j;
-                seg_start = seg_end;
-                seg_off += seg_len;
-            }
-        }
-    }
-}
-
-impl<'a> IntoIterator for &'a Segmenter {
-    type Item = &'a [u8];
-
-    type IntoIter = SegmentIter<'a>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        SegmentIter { seg: self, i: 0 }
-    }
-}
-
-impl<'a> Iterator for SegmentIter<'a> {
-    type Item = &'a [u8];
-
-    fn next(&mut self) -> Option<Self::Item> {
-        todo!()
-    }
-}
+unsafe impl<M: DerefMut<Target = [u8]>> Send for Desegmenter<M> {}
+unsafe impl<M: DerefMut<Target = [u8]>> Sync for Desegmenter<M> {}

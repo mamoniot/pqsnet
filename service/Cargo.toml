@@ -19,10 +19,10 @@ dashmap = { features = [], version = "*"}
 # bytemuck = "*"
 # zeroize = "*"
 # hex-literal = "*"
-# cbor4ii = { features = ["use_std", "serde1"], version = "*" }
+cbor4ii = { features = ["use_std", "serde1"], version = "*" }
 serde = { features = ["derive"], version = "*" }
 serde_bytes = "*"
-tokio = { features = ["sync", "net", "rt", "time"], version = "*" }
+tokio = { features = ["sync", "net", "rt", "time", "macros"], version = "*" }
 tracing = { version = "*" }
 crossbeam = { version = "*" }
 # arc-swap = { version = "*" }
