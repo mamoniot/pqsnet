@@ -2,7 +2,7 @@ use core::{fmt, ops::Range};
 
 use zeroize::Zeroizing;
 
-use crate::{PublicKey, SecretKey, SymmetricCtx};
+use crate::{KdfCtx, PublicKey, SecretKey, SymmetricCtx};
 
 /* NIST SECURITY CATEGORIES */
 
@@ -15,10 +15,14 @@ pub const NIST_CATEGORY_5_HASH_LEN: usize = 64;
 
 /* HANDSHAKE OUTPUT DEFINITION */
 
-const CHAINING_KEY_START: usize = 0;
+const STEP_NO_IDX: usize = 0;
+
+const CHAINING_KEY_START: usize = STEP_NO_IDX + 1;
 pub const CHAINING_KEY_LEN: usize = NIST_CATEGORY_5_HASH_LEN;
 const CHAINING_KEY_END: usize = CHAINING_KEY_START + CHAINING_KEY_LEN;
-const CHAINING_KEY_RANGE: Range<usize> = CHAINING_KEY_START..CHAINING_KEY_END;
+
+pub const DOMAIN_LEN: usize = CHAINING_KEY_END;
+const CHAINING_DOMAIN_RANGE: Range<usize> = STEP_NO_IDX..CHAINING_KEY_END;
 
 const CIPHER_KEY_START: usize = CHAINING_KEY_END;
 pub const CIPHER_KEY_LEN: usize = NIST_CATEGORY_5_LEN;
@@ -30,7 +34,8 @@ const CHANNEL_BINDING_LEN: usize = NIST_CATEGORY_5_HASH_LEN;
 const CHANNEL_BINDING_END: usize = CHANNEL_BINDING_START + CHANNEL_BINDING_LEN;
 const CHANNEL_BINDING_RANGE: Range<usize> = CHANNEL_BINDING_START..CHANNEL_BINDING_END;
 
-const HANDSHAKE_OUTPUT_LEN: usize = CHANNEL_BINDING_END;
+const SYMMETRIC_STATE_LEN: usize = CHANNEL_BINDING_END;
+const HANDSHAKE_OUTPUT_RANGE: Range<usize> = CHAINING_KEY_START..CHANNEL_BINDING_END;
 
 /* SPLIT OUTPUT DEFINITION */
 
@@ -61,29 +66,37 @@ const BOB_RESUMPTION_TOKEN_LEN: usize = RESUMPTION_TOKEN_LEN;
 const BOB_RESUMPTION_TOKEN_END: usize = BOB_RESUMPTION_TOKEN_START + BOB_RESUMPTION_TOKEN_LEN;
 const BOB_RESUMPTION_TOKEN_RANGE: Range<usize> = BOB_RESUMPTION_TOKEN_START..BOB_RESUMPTION_TOKEN_END;
 
-const SPLIT_OUTPUT_LEN: usize = BOB_RESUMPTION_TOKEN_END;
+pub const KDF_OUTPUT_LEN: usize = BOB_RESUMPTION_TOKEN_END;
 
 /* DOMAIN SEPARATION */
 
-const HANDSHAKE_SALT: &[u8] = b"PQSNET_TRANSPORT_PROTOCOL";
+const HANDSHAKE_NONRESUMPTION_DOMAIN: &[u8; DOMAIN_LEN] =
+    b"\0POST_QUANTUM_SECURE_NETWORK_TRANSPORT_PROTOCOL_KDF_DOMAIN\0\0\0\0\0\0\0";
 
-const HANDSHAKE_SIGN: [u8; 22] = *b"PQSNET_TRANSPORT_SIGN\0";
+const HANDSHAKE_RESUMPTION_DOMAIN: &[u8; DOMAIN_LEN] =
+    b"\0POST_QUANTUM_SECURE_NETWORK_RESUMPTION_PROTOCOL_KDF_DOMAIN\0\0\0\0\0\0";
 
-const RESUMPTION_FLAG: u8 = 0b10000000;
+const HANDSHAKE_SIGN_DOMAIN: &[u8] = b"PQSNET_TRANSPORT_SIGNATURE";
 
+const SPLIT_FLAG: u8 = 0b10000000;
 const FALLBACK_FLAG: u8 = 0b01000000;
 
 /* API */
 
 #[derive(Clone)]
 pub(crate) struct SymmetricState {
-    buf: Zeroizing<[u8; HANDSHAKE_OUTPUT_LEN]>,
-    step_no: u8,
+    buf: Zeroizing<[u8; SYMMETRIC_STATE_LEN]>,
+}
+
+#[derive(Clone)]
+pub struct HandshakeKey {
+    buf: Zeroizing<[u8; DOMAIN_LEN]>,
+    is_alice: bool,
 }
 
 #[derive(Clone)]
 pub struct SymmetricKeys {
-    buf: Zeroizing<[u8; SPLIT_OUTPUT_LEN]>,
+    buf: Zeroizing<[u8; KDF_OUTPUT_LEN]>,
     is_alice: bool,
 }
 
@@ -114,8 +127,8 @@ impl fmt::Display for Error {
 impl core::error::Error for Error {}
 
 impl SymmetricState {
-    fn chaining_key(&self) -> &[u8; CHAINING_KEY_LEN] {
-        self.buf[CHAINING_KEY_RANGE].try_into().unwrap()
+    fn chaining_domain(&self) -> &[u8; DOMAIN_LEN] {
+        self.buf[CHAINING_DOMAIN_RANGE].try_into().unwrap()
     }
 
     fn cipher_key(&self) -> &[u8; CIPHER_KEY_LEN] {
@@ -127,32 +140,36 @@ impl SymmetricState {
     }
 
     pub fn mix<C: SymmetricCtx>(&mut self, ctx: &mut C, shared_data: &[u8]) {
-        let mut new_buf = Zeroizing::new([0; HANDSHAKE_OUTPUT_LEN]);
-        ctx.kdf(self.step_no, self.chaining_key(), shared_data, &mut new_buf[..]);
+        let new_buf = Zeroizing::new(ctx.kdf(self.chaining_domain(), shared_data));
+
+        /* SYMMETRIC STATE WRITE */
 
         // We want the temporary buffer to be dropped and thus zeroized on the stack.
-        self.buf.copy_from_slice(&new_buf[..]);
-        self.step_no += 1;
+        self.buf[HANDSHAKE_OUTPUT_RANGE].copy_from_slice(&new_buf[..]);
+        self.buf[STEP_NO_IDX] += 1;
     }
 
     pub fn new<C: SymmetricCtx>(ctx: &mut C, is_resumption: bool, aad: &[u8]) -> Self {
-        let mut ret = Self {
-            buf: Zeroizing::new([0u8; _]),
-            step_no: is_resumption as u8 * RESUMPTION_FLAG,
-        };
+        let mut ret = Self { buf: Zeroizing::new([0u8; _]) };
 
-        ret.buf[..HANDSHAKE_SALT.len()].copy_from_slice(HANDSHAKE_SALT);
+        /* SYMMETRIC STATE WRITE */
+
+        ret.buf[CHAINING_DOMAIN_RANGE].copy_from_slice(if is_resumption {
+            HANDSHAKE_RESUMPTION_DOMAIN
+        } else {
+            HANDSHAKE_NONRESUMPTION_DOMAIN
+        });
+
         ret.mix(ctx, aad);
-
         ret
     }
 
     pub fn set_fallback(&mut self) {
-        self.step_no |= FALLBACK_FLAG;
+        self.buf[STEP_NO_IDX] |= FALLBACK_FLAG;
     }
 
     pub fn encrypt_and_mix<C: SymmetricCtx>(&mut self, ctx: &mut C, plaintext_and_tag: &mut [u8]) {
-        ctx.encrypt_in_place(self.cipher_key(), self.step_no, plaintext_and_tag);
+        ctx.encrypt_in_place(self.cipher_key(), self.buf[STEP_NO_IDX], self.channel_binding(), plaintext_and_tag);
 
         self.mix(ctx, plaintext_and_tag);
     }
@@ -162,13 +179,14 @@ impl SymmetricState {
         ctx: &mut C,
         ciphertext_and_tag: &mut [u8],
     ) -> Result<(), Error> {
-        let mut new_buf = Zeroizing::new([0; HANDSHAKE_OUTPUT_LEN]);
-        ctx.kdf(self.step_no, self.chaining_key(), ciphertext_and_tag, &mut new_buf[..]);
+        let new_buf = Zeroizing::new(ctx.kdf(self.chaining_domain(), ciphertext_and_tag));
 
-        let auth = ctx.decrypt_in_place(self.cipher_key(), self.step_no, ciphertext_and_tag);
+        let auth = ctx.decrypt_in_place(self.cipher_key(), self.buf[STEP_NO_IDX], self.channel_binding(), ciphertext_and_tag);
 
-        self.buf.copy_from_slice(&new_buf[..]);
-        self.step_no += 1;
+        /* SYMMETRIC STATE WRITE */
+
+        self.buf[HANDSHAKE_OUTPUT_RANGE].copy_from_slice(&new_buf[..]);
+        self.buf[STEP_NO_IDX] += 1;
 
         auth.ok_or(Error::Inauthentic)
     }
@@ -180,14 +198,11 @@ impl SymmetricState {
         secret_key: S,
         sign_dest: &mut [u8],
     ) {
-        let mut domain = HANDSHAKE_SIGN;
-        domain[domain.len() - 1] = self.step_no;
-
         let ciphertext_end = sign_dest.len() - tag_len;
 
         secret_key.sign(
-            &domain,
-            &self.buf[CHANNEL_BINDING_RANGE],
+            HANDSHAKE_SIGN_DOMAIN,
+            self.channel_binding(),
             &mut sign_dest[..ciphertext_end],
         );
 
@@ -201,9 +216,6 @@ impl SymmetricState {
         public_key: &mut P,
         sign: &mut [u8],
     ) -> Result<(), Error> {
-        let mut domain = HANDSHAKE_SIGN;
-        domain[domain.len() - 1] = self.step_no;
-
         let sign_channel_binding = *self.channel_binding();
 
         self.decrypt_and_mix(ctx, sign)?;
@@ -211,16 +223,29 @@ impl SymmetricState {
         let ciphertext_end = sign.len() - tag_len;
 
         public_key
-            .verify(&domain, &sign_channel_binding, &sign[..ciphertext_end])
+            .verify(HANDSHAKE_SIGN_DOMAIN, &sign_channel_binding, &sign[..ciphertext_end])
             .ok_or(Error::Inauthentic)
     }
 
-    pub fn split<C: SymmetricCtx>(self, ctx: &mut C, is_alice: bool) -> SymmetricKeys {
-        let mut buf = Zeroizing::new([0u8; _]);
+    pub fn split(mut self, is_alice: bool) -> HandshakeKey {
+        self.buf[STEP_NO_IDX] |= SPLIT_FLAG;
+        HandshakeKey { buf: Zeroizing::new(*self.chaining_domain()), is_alice }
+    }
+}
 
-        ctx.kdf(self.step_no, self.chaining_key(), &[], &mut buf[..]);
+impl HandshakeKey {
+    pub fn derive<C: KdfCtx>(&self, ctx: &mut C) -> SymmetricKeys {
+        SymmetricKeys {
+            buf: Zeroizing::new(ctx.kdf(&self.buf, &[])),
+            is_alice: self.is_alice,
+        }
+    }
 
-        SymmetricKeys { buf, is_alice }
+    pub fn derive_with_key_material<C: KdfCtx>(&self, ctx: &mut C, key_material: &[u8]) -> SymmetricKeys {
+        SymmetricKeys {
+            buf: Zeroizing::new(ctx.kdf(&self.buf, key_material)),
+            is_alice: self.is_alice,
+        }
     }
 }
 
@@ -271,12 +296,5 @@ impl SymmetricKeys {
     pub fn recv_key(&self) -> &[u8; CIPHER_KEY_LEN] {
         let range = if self.is_alice { BOB_KEY_RANGE } else { ALICE_KEY_RANGE };
         (&self.buf[range]).try_into().unwrap()
-    }
-
-    pub fn mix_aad<C: SymmetricCtx>(&self, ctx: &mut C, aad: &[u8]) -> Self {
-        let mut buf = Zeroizing::new([0; _]);
-        ctx.kdf(0, &self.buf[..], aad, &mut buf[..]);
-
-        Self { buf, is_alice: self.is_alice }
     }
 }

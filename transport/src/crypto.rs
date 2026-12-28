@@ -1,9 +1,9 @@
 use core::ops::{Deref, DerefMut};
 
-use crate::symmetric_state::{CHAINING_KEY_LEN, CIPHER_KEY_LEN};
+use crate::{DOMAIN_LEN, KDF_OUTPUT_LEN, symmetric_state::CIPHER_KEY_LEN};
 
 #[derive(Clone, Copy)]
-pub struct AliceCryptoLen {
+pub struct InitCryptoLen {
     pub tag_len: usize,
     pub encapsulation_key_len: usize,
     pub kem_ciphertext_len: usize,
@@ -12,49 +12,51 @@ pub struct AliceCryptoLen {
 }
 
 #[derive(Clone, Copy)]
-pub struct FullCryptoLen {
-    pub alice: AliceCryptoLen,
+pub struct CryptoLen {
+    pub init: InitCryptoLen,
     pub bobs_public_key_len: usize,
     pub bobs_sign_len: usize,
 }
 
-impl From<AliceCryptoLen> for FullCryptoLen {
-    fn from(alice: AliceCryptoLen) -> Self {
-        FullCryptoLen {
-            alice,
-            bobs_public_key_len: alice.alices_public_key_len,
-            bobs_sign_len: alice.alices_sign_len,
+impl From<InitCryptoLen> for CryptoLen {
+    fn from(init: InitCryptoLen) -> Self {
+        CryptoLen {
+            init,
+            bobs_public_key_len: init.alices_public_key_len,
+            bobs_sign_len: init.alices_sign_len,
         }
     }
 }
 
-impl From<FullCryptoLen> for AliceCryptoLen {
-    fn from(full: FullCryptoLen) -> Self {
-        full.alice
+impl From<CryptoLen> for InitCryptoLen {
+    fn from(full: CryptoLen) -> Self {
+        full.init
     }
 }
 
-impl Deref for FullCryptoLen {
-    type Target = AliceCryptoLen;
+impl Deref for CryptoLen {
+    type Target = InitCryptoLen;
 
     fn deref(&self) -> &Self::Target {
-        &self.alice
+        &self.init
     }
 }
 
-impl DerefMut for FullCryptoLen {
+impl DerefMut for CryptoLen {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.alice
+        &mut self.init
     }
 }
 
-pub trait SymmetricCtx {
-    fn encrypt_in_place(&mut self, key: &[u8; CIPHER_KEY_LEN], domain: u8, plaintext_and_tag: &mut [u8]);
+pub trait KdfCtx {
+    fn kdf(&mut self, domain: &[u8; DOMAIN_LEN], key_material: &[u8]) -> [u8; KDF_OUTPUT_LEN];
+}
+
+pub trait SymmetricCtx: KdfCtx {
+    fn encrypt_in_place(&mut self, key: &[u8; CIPHER_KEY_LEN], counter: u8, aad: &[u8], plaintext_and_tag: &mut [u8]);
 
     #[must_use]
-    fn decrypt_in_place(&mut self, key: &[u8; CIPHER_KEY_LEN], domain: u8, ciphertext_and_tag: &mut [u8]) -> bool;
-
-    fn kdf(&mut self, domain: u8, chaining_key: &[u8], key_material: &[u8], dest: &mut [u8]);
+    fn decrypt_in_place(&mut self, key: &[u8; CIPHER_KEY_LEN], counter: u8, aad: &[u8], ciphertext_and_tag: &mut [u8]) -> bool;
 }
 
 pub trait KemCtx {

@@ -1,6 +1,6 @@
 use core::ops::Range;
 
-use crate::{AliceCryptoLen, FullCryptoLen, RESUMPTION_TOKEN_LEN};
+use crate::{InitCryptoLen, CryptoLen, RESUMPTION_TOKEN_LEN};
 
 pub struct Initialize {
     pub encapsulation_key: Range<usize>,
@@ -35,7 +35,7 @@ pub struct ConfirmAndFinalize {
 }
 
 impl Initialize {
-    pub fn send(crypto: AliceCryptoLen, is_resumption: bool, payload_len: usize) -> Self {
+    pub fn send(crypto: InitCryptoLen, is_resumption: bool, payload_len: usize) -> Self {
         let encapsulation_key_start = 0;
         let resumption_token_start = encapsulation_key_start + crypto.encapsulation_key_len;
         let payload_start = resumption_token_start + RESUMPTION_TOKEN_LEN;
@@ -66,7 +66,7 @@ impl Initialize {
         }
     }
 
-    pub fn recv(crypto: AliceCryptoLen, len: usize) -> Self {
+    pub fn recv(crypto: InitCryptoLen, len: usize) -> Self {
         let encapsulation_key_start = 0;
         let resumption_token_start = encapsulation_key_start + crypto.encapsulation_key_len;
         let payload_start = resumption_token_start + RESUMPTION_TOKEN_LEN;
@@ -91,7 +91,7 @@ impl Initialize {
 }
 
 impl Reply {
-    pub fn send(crypto: FullCryptoLen, is_resumption: bool, payload_len: usize) -> Self {
+    pub fn send(crypto: CryptoLen, is_resumption: bool, payload_len: usize) -> Self {
         let kem_ciphertext_start = 1;
         let payload_start = kem_ciphertext_start + crypto.kem_ciphertext_len;
         let payload_tag_start = payload_start + crypto.tag_len;
@@ -110,7 +110,7 @@ impl Reply {
         }
     }
 
-    pub fn recv(crypto: FullCryptoLen, is_resumption: bool, len: usize) -> Self {
+    pub fn recv(crypto: CryptoLen, is_resumption: bool, len: usize) -> Self {
         let kem_ciphertext_start = 1;
         let payload_start = kem_ciphertext_start + crypto.kem_ciphertext_len;
 

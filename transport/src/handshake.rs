@@ -3,8 +3,8 @@ use core::ops::Range;
 use constant_time_eq::constant_time_eq_32;
 
 use crate::{
-    AliceCryptoLen, Error, FullCryptoLen, KemCtx, PublicKey, RESUMPTION_TOKEN_LEN, Resumption, SecretKey, SymmetricCtx,
-    SymmetricKeys, SymmetricState, protocol::*,
+    InitCryptoLen, Error, CryptoLen, HandshakeKey, KemCtx, PublicKey, RESUMPTION_TOKEN_LEN, Resumption, SecretKey,
+    SymmetricCtx, SymmetricState, protocol::*,
 };
 
 /* ALICE STATE MACHINE */
@@ -12,23 +12,25 @@ use crate::{
 pub struct AliceInit<K: KemCtx, P: PublicKey> {
     symmetric: SymmetricState,
     decapsulation_key: K::DecapsulationKey,
-    crypto_len: FullCryptoLen,
+    crypto_len: CryptoLen,
     fallback_and_public_key: Option<(SymmetricState, P)>,
 }
 
 pub enum AliceReply<P: PublicKey> {
     Full(AliceFull, Range<usize>),
-    Resume(SymmetricKeys, Range<usize>, P),
+    Resume(HandshakeKey, Range<usize>, P),
 }
 
+#[derive(Clone)]
 pub struct AliceFull {
     symmetric: SymmetricState,
-    crypto_len: FullCryptoLen,
+    crypto_len: CryptoLen,
 }
 
+#[derive(Clone)]
 pub struct AliceConfirm {
     symmetric: SymmetricState,
-    crypto_len: FullCryptoLen,
+    crypto_len: CryptoLen,
 }
 
 /* BOB STATE MACHINE */
@@ -42,33 +44,35 @@ pub struct BobResume<K: KemCtx> {
     symmetric: SymmetricState,
     kem_ciphertext: K::Ciphertext,
     shared_secret: K::SharedSecret,
-    crypto_len: FullCryptoLen,
+    crypto_len: CryptoLen,
 }
 
 pub struct BobFull<K: KemCtx> {
     symmetric: SymmetricState,
     kem_ciphertext: K::Ciphertext,
     shared_secret: K::SharedSecret,
-    crypto_len: FullCryptoLen,
+    crypto_len: CryptoLen,
 }
 
+#[derive(Clone)]
 pub struct BobReply {
     symmetric: SymmetricState,
-    crypto_len: FullCryptoLen,
+    crypto_len: CryptoLen,
 }
 
+#[derive(Clone)]
 pub struct BobConfirm {
     symmetric: SymmetricState,
-    crypto_len: FullCryptoLen,
+    crypto_len: CryptoLen,
 }
 
 /* ALICE HANDSHAKE */
 
-pub fn initialize_len(crypto_len: AliceCryptoLen) -> usize {
+pub fn initialize_len(crypto_len: InitCryptoLen) -> usize {
     Initialize::send(crypto_len, false, 0).len
 }
 
-pub fn resume_len(crypto_len: FullCryptoLen, payload_len: usize) -> usize {
+pub fn resume_len(crypto_len: CryptoLen, payload_len: usize) -> usize {
     Initialize::send(*crypto_len, true, payload_len).len
 }
 
@@ -76,7 +80,7 @@ impl<K: KemCtx, P: PublicKey> AliceInit<K, P> {
     pub fn initialize<C: SymmetricCtx>(
         sym_ctx: &mut C,
         kem_ctx: &mut K,
-        crypto_len: AliceCryptoLen,
+        crypto_len: InitCryptoLen,
         aad: &[u8],
         dest: &mut [u8],
     ) -> Self {
@@ -103,7 +107,7 @@ impl<K: KemCtx, P: PublicKey> AliceInit<K, P> {
         sym_ctx: &mut C,
         kem_ctx: &mut K,
         secret_key: S,
-        crypto_len: FullCryptoLen,
+        crypto_len: CryptoLen,
         resumption: Resumption<P>,
         aad: &[u8],
         payload: &[u8],
@@ -150,7 +154,7 @@ impl<K: KemCtx, P: PublicKey> AliceInit<K, P> {
         }
     }
 
-    pub fn crypto_len(&self) -> FullCryptoLen {
+    pub fn crypto_len(&self) -> CryptoLen {
         self.crypto_len
     }
 
@@ -205,7 +209,7 @@ impl<K: KemCtx, P: PublicKey> AliceInit<K, P> {
 
             // Resume in 1 round trip.
             Ok(AliceReply::Resume(
-                symmetric.split(sym_ctx, true),
+                symmetric.split(true),
                 reply.payload,
                 bobs_public_key,
             ))
@@ -219,7 +223,7 @@ impl<K: KemCtx, P: PublicKey> AliceInit<K, P> {
 }
 
 impl AliceFull {
-    pub fn crypto_len(&self) -> FullCryptoLen {
+    pub fn crypto_len(&self) -> CryptoLen {
         self.crypto_len
     }
 
@@ -269,7 +273,7 @@ impl AliceFull {
 }
 
 impl AliceConfirm {
-    pub fn crypto_len(&self) -> FullCryptoLen {
+    pub fn crypto_len(&self) -> CryptoLen {
         self.crypto_len
     }
 
@@ -278,7 +282,7 @@ impl AliceConfirm {
         sym_ctx: &mut C,
         decode: impl FnOnce(&[u8]) -> Option<P>,
         message: &mut [u8],
-    ) -> Result<(SymmetricKeys, Range<usize>, P), Error> {
+    ) -> Result<(HandshakeKey, Range<usize>, P), Error> {
         let Self { mut symmetric, crypto_len } = self;
 
         let finalize = ConfirmAndFinalize::recv(
@@ -306,7 +310,7 @@ impl AliceConfirm {
             &mut message[finalize.sign],
         )?;
 
-        Ok((symmetric.split(sym_ctx, true), finalize.payload, bobs_public_key))
+        Ok((symmetric.split(true), finalize.payload, bobs_public_key))
     }
 }
 
@@ -314,7 +318,7 @@ impl AliceConfirm {
 
 impl<K: KemCtx, P: PublicKey> BobInit<K, P> {
     pub fn get_resumption_token(
-        crypto_len: FullCryptoLen,
+        crypto_len: CryptoLen,
         message: &[u8],
     ) -> Result<Option<[u8; RESUMPTION_TOKEN_LEN]>, Error> {
         let init = Initialize::recv(*crypto_len, message.len());
@@ -330,7 +334,7 @@ impl<K: KemCtx, P: PublicKey> BobInit<K, P> {
     pub fn process_initialize<C: SymmetricCtx>(
         sym_ctx: &mut C,
         kem_ctx: &mut K,
-        crypto_len: FullCryptoLen,
+        crypto_len: CryptoLen,
         resumption: Option<Resumption<P>>,
         aad: &[u8],
         message: &mut [u8],
@@ -407,7 +411,7 @@ impl<K: KemCtx, P: PublicKey> BobInit<K, P> {
 }
 
 impl<K: KemCtx> BobResume<K> {
-    pub fn crypto_len(&self) -> FullCryptoLen {
+    pub fn crypto_len(&self) -> CryptoLen {
         self.crypto_len
     }
 
@@ -421,7 +425,7 @@ impl<K: KemCtx> BobResume<K> {
         secret_key: S,
         payload: &[u8],
         dest: &mut [u8],
-    ) -> SymmetricKeys {
+    ) -> HandshakeKey {
         let Self { mut symmetric, shared_secret, kem_ciphertext, crypto_len } = self;
         let reply = Reply::send(crypto_len, true, payload.len());
 
@@ -442,12 +446,12 @@ impl<K: KemCtx> BobResume<K> {
 
         symmetric.sign(sym_ctx, crypto_len.tag_len, secret_key, &mut dest[reply.sign]);
 
-        symmetric.split(sym_ctx, false)
+        symmetric.split(false)
     }
 }
 
 impl<K: KemCtx> BobFull<K> {
-    pub fn crypto_len(&self) -> FullCryptoLen {
+    pub fn crypto_len(&self) -> CryptoLen {
         self.crypto_len
     }
 
@@ -477,7 +481,7 @@ impl<K: KemCtx> BobFull<K> {
 }
 
 impl BobReply {
-    pub fn crypto_len(&self) -> FullCryptoLen {
+    pub fn crypto_len(&self) -> CryptoLen {
         self.crypto_len
     }
 
@@ -518,7 +522,7 @@ impl BobReply {
 }
 
 impl BobConfirm {
-    pub fn crypto_len(&self) -> FullCryptoLen {
+    pub fn crypto_len(&self) -> CryptoLen {
         self.crypto_len
     }
 
@@ -539,7 +543,7 @@ impl BobConfirm {
         local_public_key: &[u8],
         payload: &[u8],
         dest: &mut [u8],
-    ) -> SymmetricKeys {
+    ) -> HandshakeKey {
         let Self { mut symmetric, crypto_len } = self;
         assert_eq!(
             local_public_key.len(),
@@ -564,6 +568,51 @@ impl BobConfirm {
 
         symmetric.sign(sym_ctx, crypto_len.tag_len, secret_key, &mut dest[confirm.sign]);
 
-        symmetric.split(sym_ctx, false)
+        symmetric.split(false)
+    }
+}
+
+impl<K: KemCtx, P: PublicKey> Clone for AliceInit<K, P>
+where
+    P: Clone,
+    K::DecapsulationKey: Clone,
+{
+    fn clone(&self) -> Self {
+        Self {
+            symmetric: self.symmetric.clone(),
+            decapsulation_key: self.decapsulation_key.clone(),
+            crypto_len: self.crypto_len,
+            fallback_and_public_key: self.fallback_and_public_key.clone(),
+        }
+    }
+}
+
+impl<K: KemCtx> Clone for BobResume<K>
+where
+    K::Ciphertext: Clone,
+    K::SharedSecret: Clone,
+{
+    fn clone(&self) -> Self {
+        Self {
+            symmetric: self.symmetric.clone(),
+            kem_ciphertext: self.kem_ciphertext.clone(),
+            shared_secret: self.shared_secret.clone(),
+            crypto_len: self.crypto_len,
+        }
+    }
+}
+
+impl<K: KemCtx> Clone for BobFull<K>
+where
+    K::Ciphertext: Clone,
+    K::SharedSecret: Clone,
+{
+    fn clone(&self) -> Self {
+        Self {
+            symmetric: self.symmetric.clone(),
+            kem_ciphertext: self.kem_ciphertext.clone(),
+            shared_secret: self.shared_secret.clone(),
+            crypto_len: self.crypto_len,
+        }
     }
 }

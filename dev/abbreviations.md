@@ -32,3 +32,4 @@ ret: return
 eq: equal
 net: network
 sym: symmetric
+alg: algorithm
