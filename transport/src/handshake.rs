@@ -3,7 +3,7 @@ use core::ops::Range;
 use constant_time_eq::constant_time_eq_32;
 
 use crate::{
-    InitCryptoLen, Error, CryptoLen, HandshakeKey, KemCtx, PublicKey, RESUMPTION_TOKEN_LEN, Resumption, SecretKey,
+    CryptoLen, Error, HandshakeKey, InitCryptoLen, KemCtx, PublicKey, RESUMPTION_TOKEN_LEN, Resumption, SecretKey,
     SymmetricCtx, SymmetricState, protocol::*,
 };
 

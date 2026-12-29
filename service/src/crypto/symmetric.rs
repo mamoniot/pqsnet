@@ -13,7 +13,13 @@ impl SymmetricCtx for SupportedCipher {
         }
     }
 
-    fn decrypt_in_place(&mut self, key: &[u8; CIPHER_KEY_LEN], domain: u8, aad: &[u8], ciphertext_and_tag: &mut [u8]) -> bool {
+    fn decrypt_in_place(
+        &mut self,
+        key: &[u8; CIPHER_KEY_LEN],
+        domain: u8,
+        aad: &[u8],
+        ciphertext_and_tag: &mut [u8],
+    ) -> bool {
         match self {
             SupportedCipher::Aes256Gcm() => todo!(),
         }

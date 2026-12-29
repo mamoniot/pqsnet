@@ -56,7 +56,13 @@ pub trait SymmetricCtx: KdfCtx {
     fn encrypt_in_place(&mut self, key: &[u8; CIPHER_KEY_LEN], counter: u8, aad: &[u8], plaintext_and_tag: &mut [u8]);
 
     #[must_use]
-    fn decrypt_in_place(&mut self, key: &[u8; CIPHER_KEY_LEN], counter: u8, aad: &[u8], ciphertext_and_tag: &mut [u8]) -> bool;
+    fn decrypt_in_place(
+        &mut self,
+        key: &[u8; CIPHER_KEY_LEN],
+        counter: u8,
+        aad: &[u8],
+        ciphertext_and_tag: &mut [u8],
+    ) -> bool;
 }
 
 pub trait KemCtx {

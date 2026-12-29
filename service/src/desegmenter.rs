@@ -1,23 +1,28 @@
-use std::{
-    cell::UnsafeCell,
-    ops::{DerefMut, Range},
-    sync::Arc,
-};
+use std::ops::Range;
 
 use crate::{
     bit_ring::{BitRing, RangeResult},
     varint::*,
 };
 
-pub struct Desegmenter<M: DerefMut<Target = [u8]>> {
-    mem: UnsafeCell<Option<M>>,
+pub const WORD_LEN: usize = 4;
+
+pub trait InitableMem: Sized {
+    type Init;
+    type Alloc<'a>;
+
+    fn malloc<'a>(alloc: Self::Alloc<'a>, len: usize) -> Option<Self>;
+    unsafe fn write_exclusive_range(&self, range: Range<usize>, seg: &[u8]);
+    unsafe fn take_fully_init(&self) -> Self::Init;
+}
+
+pub struct Desegmenter<M: InitableMem> {
+    mem: M,
     len: usize,
     ring: BitRing,
 }
 
-pub const WORD_LEN: usize = 4;
-
-pub enum NewResult<M: DerefMut<Target = [u8]>> {
+pub enum NewResult<M: InitableMem> {
     Segmented(Desegmenter<M>),
     SingleSeg(Range<usize>),
     AllocFailure,
@@ -31,36 +36,33 @@ pub enum SegError {
     Ignore,
 }
 
-fn write_exclusive_range<M: DerefMut<Target = [u8]>>(
-    mem: &UnsafeCell<Option<M>>,
-    seg: &[u8],
-    off: usize,
-    range: Range<usize>,
-) {
-    let mem = unsafe { (&mut *mem.get()).as_deref_mut().unwrap_unchecked() };
+fn write_exclusive_range<M: InitableMem>(mem: &M, len: usize, seg: &[u8], off: usize, range: Range<usize>) {
     // In order to receive data that is not aligned to `WORD_LEN` we truncate this range.
-    let mem_range = range.start * WORD_LEN..(range.end * WORD_LEN).min(mem.len());
+    let mem_range = range.start * WORD_LEN..(range.end * WORD_LEN).min(len);
     let seg_range = mem_range.start - off..mem_range.end - off;
-    mem[mem_range].copy_from_slice(&seg[seg_range]);
+
+    unsafe {
+        mem.write_exclusive_range(mem_range, &seg[seg_range]);
+    }
 }
 
-impl<M: DerefMut<Target = [u8]>> Desegmenter<M> {
+impl<M: InitableMem> Desegmenter<M> {
     fn recv_mut_inner(
         &mut self,
         packet: &[u8],
         idx: &mut usize,
         off: usize,
         seg_word_len: usize,
-    ) -> Result<M, SegError> {
+    ) -> Result<M::Init, SegError> {
         let res = self.ring.try_insert_range_mut(off..off + seg_word_len, |r| {
-            write_exclusive_range(&self.mem, &packet[*idx..], off, r);
+            write_exclusive_range(&self.mem, self.len, &packet[*idx..], off, r);
         });
 
         *idx += seg_word_len * WORD_LEN;
 
         match res {
             RangeResult::Ok => Err(SegError::Segmented),
-            RangeResult::Completed => Ok(unsafe { (&mut *self.mem.get()).take().unwrap_unchecked() }),
+            RangeResult::Completed => Ok(unsafe { self.mem.take_fully_init() }),
             RangeResult::TooLarge => Err(SegError::Ignore),
         }
     }
@@ -102,7 +104,10 @@ impl<M: DerefMut<Target = [u8]>> Desegmenter<M> {
             seg_len = seg_word_len * WORD_LEN;
         } else {
             seg_word_len = varusize_try_read(packet, idx)?;
-            debug_assert_eq!(WORD_LEN, 4, "the word length must be 4 to guarantee no mult overflow");
+            debug_assert_eq!(
+                WORD_LEN, 4,
+                "the word length must be 4 to guarantee no mult overflow here"
+            );
             seg_len = seg_word_len * WORD_LEN;
             // Avoid packet buffer overflow.
             if idx.checked_add(seg_len)? > packet.len() {
@@ -128,7 +133,7 @@ impl<M: DerefMut<Target = [u8]>> Desegmenter<M> {
         has_len: bool,
         has_off: bool,
         is_terminator: bool,
-    ) -> Result<M, SegError> {
+    ) -> Result<M::Init, SegError> {
         let (off, seg_word_len, message_len) =
             Self::read_header(packet, idx, has_len, has_off, is_terminator).ok_or(SegError::Invalid)?;
 
@@ -139,14 +144,14 @@ impl<M: DerefMut<Target = [u8]>> Desegmenter<M> {
         }
 
         let res = self.ring.try_insert_range(off..off + seg_word_len, |r| {
-            write_exclusive_range(&self.mem, &packet[*idx..], off, r);
+            write_exclusive_range(&self.mem, self.len, &packet[*idx..], off, r);
         });
 
         *idx += seg_word_len * WORD_LEN;
 
         match res {
             RangeResult::Ok => Err(SegError::Segmented),
-            RangeResult::Completed => Ok(unsafe { (&mut *self.mem.get()).take().unwrap_unchecked() }),
+            RangeResult::Completed => Ok(unsafe { self.mem.take_fully_init() }),
             RangeResult::TooLarge => Err(SegError::Ignore),
         }
     }
@@ -158,8 +163,8 @@ impl<M: DerefMut<Target = [u8]>> Desegmenter<M> {
         has_len: bool,
         has_off: bool,
         is_terminator: bool,
-    ) -> Result<M, SegError> {
-        let (off, seg_len, message_len) =
+    ) -> Result<M::Init, SegError> {
+        let (off, seg_word_len, message_len) =
             Self::read_header(packet, idx, has_len, has_off, is_terminator).ok_or(SegError::Invalid)?;
 
         if let Some(message_len) = message_len
@@ -168,47 +173,73 @@ impl<M: DerefMut<Target = [u8]>> Desegmenter<M> {
             return Err(SegError::Invalid);
         }
 
-        self.recv_mut_inner(packet, idx, off, seg_len)
+        self.recv_mut_inner(packet, idx, off, seg_word_len)
     }
 
-    pub fn try_new(
+    pub fn try_new_inner<'a>(
         packet: &[u8],
         idx: &mut usize,
         has_len: bool,
         has_off: bool,
         is_terminator: bool,
-        alloc: impl FnOnce(usize) -> Option<M>,
-    ) -> NewResult<M> {
-        let Some((off, seg_len, message_len)) = Self::read_header(packet, idx, has_len, has_off, is_terminator) else {
-            return NewResult::Invalid;
+        alloc: M::Alloc<'a>,
+    ) -> (NewResult<M>, usize, usize) {
+        let Some((off, seg_word_len, message_len)) = Self::read_header(packet, idx, has_len, has_off, is_terminator)
+        else {
+            return (NewResult::Invalid, 0, 0);
         };
 
         if let Some(message_len) = message_len {
-            if seg_len == message_len {
-                let j = *idx + seg_len;
-                let ret = *idx..j;
-                *idx = j;
-                NewResult::SingleSeg(ret)
+            let seg_len = seg_word_len * WORD_LEN;
+            if seg_len >= message_len {
+                let ret = *idx..*idx + seg_len.min(message_len);
+                *idx += seg_len;
+                (NewResult::SingleSeg(ret), 0, 0)
             } else {
-                let Some(mem) = alloc(message_len) else {
-                    return NewResult::AllocFailure;
-                };
-                debug_assert_eq!(mem.len(), message_len, "incorrect allocation length");
-
-                let mut ret = Self {
-                    mem: UnsafeCell::new(Some(mem)),
-                    len: message_len,
-                    ring: BitRing::new(message_len),
+                let Some(mem) = M::malloc(alloc, message_len) else {
+                    return (NewResult::AllocFailure, 0, 0);
                 };
 
-                let _res = ret.recv_mut_inner(packet, idx, off, seg_len);
-                debug_assert!(_res.is_err());
+                let ret = Self { mem, len: message_len, ring: BitRing::new(message_len) };
 
-                NewResult::Segmented(ret)
+                (NewResult::Segmented(ret), off, seg_word_len)
             }
         } else {
-            NewResult::Invalid
+            (NewResult::Invalid, 0, 0)
         }
+    }
+
+    pub fn try_new_without_write<'a>(
+        packet: &[u8],
+        mut idx: usize,
+        has_len: bool,
+        has_off: bool,
+        is_terminator: bool,
+        alloc: M::Alloc<'a>,
+    ) -> NewResult<M> {
+        Self::try_new_inner(packet, &mut idx, has_len, has_off, is_terminator, alloc).0
+    }
+
+    pub fn try_new<'a>(
+        packet: &[u8],
+        idx: &mut usize,
+        has_len: bool,
+        has_off: bool,
+        is_terminator: bool,
+        alloc: M::Alloc<'a>,
+    ) -> NewResult<M> {
+        let mut ret = Self::try_new_inner(packet, idx, has_len, has_off, is_terminator, alloc);
+        if let NewResult::Segmented(desegmenter) = &mut ret.0 {
+            desegmenter.recv_mut_inner(packet, idx, ret.1, ret.2);
+        }
+        ret.0
+    }
+
+    pub fn skip(packet: &[u8], idx: &mut usize, has_len: bool, has_off: bool) -> Result<(), SegError> {
+        let (_, seg_word_len, _) = Self::read_header(packet, idx, has_len, has_off, false).ok_or(SegError::Invalid)?;
+
+        *idx += seg_word_len * WORD_LEN;
+        Ok(())
     }
 
     pub fn try_single_seg(
@@ -234,5 +265,44 @@ impl<M: DerefMut<Target = [u8]>> Desegmenter<M> {
     }
 }
 
-unsafe impl<M: DerefMut<Target = [u8]>> Send for Desegmenter<M> {}
-unsafe impl<M: DerefMut<Target = [u8]>> Sync for Desegmenter<M> {}
+unsafe impl<M: InitableMem> Send for Desegmenter<M> {}
+unsafe impl<M: InitableMem> Sync for Desegmenter<M> {}
+
+pub struct PrefixMem(Vec<u8>);
+
+impl InitableMem for PrefixMem {
+    type Init = Box<[u8]>;
+
+    type Alloc<'a> = (&'a [u8], usize);
+
+    fn malloc<'a>((prefix, max_len): Self::Alloc<'a>, len: usize) -> Option<Self> {
+        if len > max_len {
+            return None;
+        }
+        let mut mem = Vec::with_capacity(len + prefix.len());
+        mem.extend_from_slice(prefix);
+        Some(Self(mem))
+    }
+
+    unsafe fn write_exclusive_range(&self, range: Range<usize>, seg: &[u8]) {
+        // This is safe because the caller guarantees that the given range is mutually exclusive
+        // will all other ranges passed to this function.
+        unsafe {
+            let dest = self.0.as_ptr().cast_mut().add(range.start);
+            std::ptr::copy_nonoverlapping(seg.as_ptr(), dest, range.len());
+        }
+    }
+
+    unsafe fn take_fully_init(&self) -> Self::Init {
+        // This operation is safe because the caller guarantees only one thread can reach
+        // this line exactly once all segments are written.
+        unsafe {
+            let ptr = ((&self.0) as *const Vec<u8>).cast_mut();
+            let mut ret = ptr.read();
+            ptr.write(Vec::new());
+
+            ret.set_len(ret.capacity());
+            ret.into_boxed_slice()
+        }
+    }
+}

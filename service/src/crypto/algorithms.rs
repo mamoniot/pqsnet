@@ -1,6 +1,8 @@
-use psqnet_transport::{InitCryptoLen, CryptoLen};
+use psqnet_transport::{CryptoLen, InitCryptoLen};
 use serde::{
-    Deserialize, Serialize, de::{Error, Visitor}, ser::SerializeSeq,
+    Deserialize, Serialize,
+    de::{Error, Visitor},
+    ser::SerializeSeq,
 };
 
 use crate::crypto::{PublicKey, SupportedCipher, SupportedKem, SupportedSecretKey};
@@ -107,7 +109,9 @@ impl AllowedAlgorithms {
         if !self.is_allowed(bob_public_key_no) {
             return Err(AlgError::MissingPublicKey);
         }
-        if let Some(no) = alice_public_key_no && no != raw_alice_public_key_no {
+        if let Some(no) = alice_public_key_no
+            && no != raw_alice_public_key_no
+        {
             return Err(AlgError::MissingPublicKey);
         }
 
@@ -150,7 +154,8 @@ impl AllowedAlgorithms {
 impl Serialize for CipherSuite {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
-        S: serde::Serializer {
+        S: serde::Serializer,
+    {
         serializer.serialize_u64(self.0)
     }
 }
@@ -158,7 +163,8 @@ impl Serialize for CipherSuite {
 impl<'d> Deserialize<'d> for CipherSuite {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
-        D: serde::Deserializer<'d> {
+        D: serde::Deserializer<'d>,
+    {
         todo!()
     }
 }

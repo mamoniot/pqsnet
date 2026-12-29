@@ -169,7 +169,12 @@ impl SymmetricState {
     }
 
     pub fn encrypt_and_mix<C: SymmetricCtx>(&mut self, ctx: &mut C, plaintext_and_tag: &mut [u8]) {
-        ctx.encrypt_in_place(self.cipher_key(), self.buf[STEP_NO_IDX], self.channel_binding(), plaintext_and_tag);
+        ctx.encrypt_in_place(
+            self.cipher_key(),
+            self.buf[STEP_NO_IDX],
+            self.channel_binding(),
+            plaintext_and_tag,
+        );
 
         self.mix(ctx, plaintext_and_tag);
     }
@@ -181,7 +186,12 @@ impl SymmetricState {
     ) -> Result<(), Error> {
         let new_buf = Zeroizing::new(ctx.kdf(self.chaining_domain(), ciphertext_and_tag));
 
-        let auth = ctx.decrypt_in_place(self.cipher_key(), self.buf[STEP_NO_IDX], self.channel_binding(), ciphertext_and_tag);
+        let auth = ctx.decrypt_in_place(
+            self.cipher_key(),
+            self.buf[STEP_NO_IDX],
+            self.channel_binding(),
+            ciphertext_and_tag,
+        );
 
         /* SYMMETRIC STATE WRITE */
 

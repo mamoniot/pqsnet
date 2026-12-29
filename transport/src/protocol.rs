@@ -1,6 +1,6 @@
 use core::ops::Range;
 
-use crate::{InitCryptoLen, CryptoLen, RESUMPTION_TOKEN_LEN};
+use crate::{CryptoLen, InitCryptoLen, RESUMPTION_TOKEN_LEN};
 
 pub struct Initialize {
     pub encapsulation_key: Range<usize>,
