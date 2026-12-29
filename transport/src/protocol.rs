@@ -1,6 +1,6 @@
 use core::ops::Range;
 
-use crate::{CryptoLen, InitCryptoLen, RESUMPTION_TOKEN_LEN};
+use crate::{CryptoSuite, RESUMPTION_TOKEN_LEN};
 
 pub struct Initialize {
     pub encapsulation_key: Range<usize>,
@@ -35,14 +35,14 @@ pub struct ConfirmAndFinalize {
 }
 
 impl Initialize {
-    pub fn send(crypto: InitCryptoLen, is_resumption: bool, payload_len: usize) -> Self {
+    pub fn send<C: CryptoSuite>(suite: &C, is_resumption: bool, payload_len: usize) -> Self {
         let encapsulation_key_start = 0;
-        let resumption_token_start = encapsulation_key_start + crypto.encapsulation_key_len;
+        let resumption_token_start = encapsulation_key_start + suite.encapsulation_key_len();
         let payload_start = resumption_token_start + RESUMPTION_TOKEN_LEN;
         let payload_tag_start = payload_start + payload_len;
-        let sign_start = payload_tag_start + crypto.tag_len;
-        let sign_tag_start = sign_start + crypto.alices_sign_len;
-        let resume_len = sign_tag_start + crypto.tag_len;
+        let sign_start = payload_tag_start + suite.tag_len();
+        let sign_tag_start = sign_start + suite.local_sign_len();
+        let resume_len = sign_tag_start + suite.tag_len();
 
         Self {
             encapsulation_key: encapsulation_key_start..resumption_token_start,
@@ -66,14 +66,14 @@ impl Initialize {
         }
     }
 
-    pub fn recv(crypto: InitCryptoLen, len: usize) -> Self {
+    pub fn recv<C: CryptoSuite>(suite: &C, len: usize) -> Self {
         let encapsulation_key_start = 0;
-        let resumption_token_start = encapsulation_key_start + crypto.encapsulation_key_len;
+        let resumption_token_start = encapsulation_key_start + suite.encapsulation_key_len();
         let payload_start = resumption_token_start + RESUMPTION_TOKEN_LEN;
 
-        let sign_tag_start = len.saturating_sub(crypto.tag_len);
-        let sign_start = sign_tag_start.saturating_sub(crypto.alices_sign_len);
-        let payload_tag_start = sign_start.saturating_sub(crypto.tag_len);
+        let sign_tag_start = len.saturating_sub(suite.tag_len());
+        let sign_start = sign_tag_start.saturating_sub(suite.remote_sign_len());
+        let payload_tag_start = sign_start.saturating_sub(suite.tag_len());
 
         Self {
             encapsulation_key: encapsulation_key_start..resumption_token_start,
@@ -91,13 +91,13 @@ impl Initialize {
 }
 
 impl Reply {
-    pub fn send(crypto: CryptoLen, is_resumption: bool, payload_len: usize) -> Self {
+    pub fn send<S: CryptoSuite>(suite: &S, is_resumption: bool, payload_len: usize) -> Self {
         let kem_ciphertext_start = 1;
-        let payload_start = kem_ciphertext_start + crypto.kem_ciphertext_len;
-        let payload_tag_start = payload_start + crypto.tag_len;
+        let payload_start = kem_ciphertext_start + suite.kem_ciphertext_len();
+        let payload_tag_start = payload_start + suite.tag_len();
         let sign_start = payload_tag_start + payload_len;
-        let sign_tag_start = sign_start + crypto.bobs_sign_len;
-        let resume_len = sign_tag_start + crypto.tag_len;
+        let sign_tag_start = sign_start + suite.local_sign_len();
+        let resume_len = sign_tag_start + suite.tag_len();
 
         Self {
             kem_ciphertext: kem_ciphertext_start..payload_start,
@@ -110,14 +110,14 @@ impl Reply {
         }
     }
 
-    pub fn recv(crypto: CryptoLen, is_resumption: bool, len: usize) -> Self {
+    pub fn recv<S: CryptoSuite>(suite: &S, is_resumption: bool, len: usize) -> Self {
         let kem_ciphertext_start = 1;
-        let payload_start = kem_ciphertext_start + crypto.kem_ciphertext_len;
+        let payload_start = kem_ciphertext_start + suite.kem_ciphertext_len();
 
         if is_resumption {
-            let sign_tag_start = len.saturating_sub(crypto.tag_len);
-            let sign_start = sign_tag_start.saturating_sub(crypto.bobs_sign_len);
-            let payload_tag_start = sign_start.saturating_sub(crypto.tag_len);
+            let sign_tag_start = len.saturating_sub(suite.tag_len());
+            let sign_start = sign_tag_start.saturating_sub(suite.remote_sign_len());
+            let payload_tag_start = sign_start.saturating_sub(suite.tag_len());
 
             Self {
                 kem_ciphertext: kem_ciphertext_start..payload_start,
@@ -129,7 +129,7 @@ impl Reply {
                 is_valid: payload_tag_start >= payload_start,
             }
         } else {
-            let payload_tag_start = len.saturating_sub(crypto.tag_len);
+            let payload_tag_start = len.saturating_sub(suite.tag_len());
 
             Self {
                 kem_ciphertext: kem_ciphertext_start..payload_start,

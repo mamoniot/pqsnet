@@ -20,7 +20,7 @@ pub(super) type Ciphertext = ArrayVec<u8, MAX_ENCAPSULATION_KEY_LEN>;
 
 pub(super) type SharedSecret = ArrayVec<u8, MAX_SHARED_SECRET_LEN>;
 
-impl psqnet_transport::KemCtx for SupportedKem {
+impl psqnet_transport::KemSuite for SupportedKem {
     type DecapsulationKey = SupportedKemKey;
 
     type EncapsulationKey = EncapsulationKey;

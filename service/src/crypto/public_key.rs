@@ -102,7 +102,7 @@ impl PartialEq for PublicKey {
     }
 }
 
-impl psqnet_transport::PublicKey for PublicKey {
+impl psqnet_transport::PublicKeySuite for PublicKey {
     fn verify(&mut self, domain: &[u8], data: &[u8], sign: &[u8]) -> bool {
         match &mut self.key {
             SupportedPublicKey::MlDsa87(key) => key.verify(domain, data, sign),

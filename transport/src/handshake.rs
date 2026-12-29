@@ -2,168 +2,149 @@ use core::ops::Range;
 
 use constant_time_eq::constant_time_eq_32;
 
-use crate::{
-    CryptoLen, Error, HandshakeKey, InitCryptoLen, KemCtx, PublicKey, RESUMPTION_TOKEN_LEN, Resumption, SecretKey,
-    SymmetricCtx, SymmetricState, protocol::*,
-};
+use crate::{CryptoSuite, Error, HandshakeKey, RESUMPTION_TOKEN_LEN, Resumption, SymmetricState, protocol::*};
 
 /* ALICE STATE MACHINE */
 
-pub struct AliceInit<K: KemCtx, P: PublicKey> {
+#[derive(Clone)]
+pub struct AliceInit<S: CryptoSuite> {
+    suite: S,
     symmetric: SymmetricState,
-    decapsulation_key: K::DecapsulationKey,
-    crypto_len: CryptoLen,
-    fallback_and_public_key: Option<(SymmetricState, P)>,
+    decapsulation_key: S::DecapsulationKey,
+    fallback_and_public_key: Option<(SymmetricState, S::PublicKey)>,
 }
 
-pub enum AliceReply<P: PublicKey> {
-    Full(AliceFull, Range<usize>),
-    Resume(HandshakeKey, Range<usize>, P),
+pub enum AliceReply<S: CryptoSuite> {
+    Full(AliceFull<S>, Range<usize>),
+    Resume(HandshakeKey, Range<usize>, S::PublicKey),
 }
 
 #[derive(Clone)]
-pub struct AliceFull {
+pub struct AliceFull<S: CryptoSuite> {
+    suite: S,
     symmetric: SymmetricState,
-    crypto_len: CryptoLen,
 }
 
 #[derive(Clone)]
-pub struct AliceConfirm {
+pub struct AliceConfirm<S: CryptoSuite> {
+    suite: S,
     symmetric: SymmetricState,
-    crypto_len: CryptoLen,
 }
 
 /* BOB STATE MACHINE */
 
-pub enum BobInit<K: KemCtx, P: PublicKey> {
-    Full(BobFull<K>),
-    Resume(BobResume<K>, Range<usize>, P),
-}
-
-pub struct BobResume<K: KemCtx> {
-    symmetric: SymmetricState,
-    kem_ciphertext: K::Ciphertext,
-    shared_secret: K::SharedSecret,
-    crypto_len: CryptoLen,
-}
-
-pub struct BobFull<K: KemCtx> {
-    symmetric: SymmetricState,
-    kem_ciphertext: K::Ciphertext,
-    shared_secret: K::SharedSecret,
-    crypto_len: CryptoLen,
+pub enum BobInit<S: CryptoSuite> {
+    Full(BobFull<S>),
+    Resume(BobResume<S>, Range<usize>, S::PublicKey),
 }
 
 #[derive(Clone)]
-pub struct BobReply {
+pub struct BobResume<S: CryptoSuite> {
+    suite: S,
     symmetric: SymmetricState,
-    crypto_len: CryptoLen,
+    kem_ciphertext: S::Ciphertext,
+    shared_secret: S::SharedSecret,
 }
 
 #[derive(Clone)]
-pub struct BobConfirm {
+pub struct BobFull<S: CryptoSuite> {
+    suite: S,
     symmetric: SymmetricState,
-    crypto_len: CryptoLen,
+    kem_ciphertext: S::Ciphertext,
+    shared_secret: S::SharedSecret,
+}
+
+#[derive(Clone)]
+pub struct BobReply<S: CryptoSuite> {
+    suite: S,
+    symmetric: SymmetricState,
+}
+
+#[derive(Clone)]
+pub struct BobConfirm<S: CryptoSuite> {
+    suite: S,
+    symmetric: SymmetricState,
 }
 
 /* ALICE HANDSHAKE */
 
-pub fn initialize_len(crypto_len: InitCryptoLen) -> usize {
-    Initialize::send(crypto_len, false, 0).len
-}
+impl<S: CryptoSuite> AliceInit<S> {
+    pub fn initialize_len(suite: &S) -> usize {
+        Initialize::send(suite, false, 0).len
+    }
 
-pub fn resume_len(crypto_len: CryptoLen, payload_len: usize) -> usize {
-    Initialize::send(*crypto_len, true, payload_len).len
-}
+    pub fn resume_len(suite: &S, payload_len: usize) -> usize {
+        Initialize::send(suite, true, payload_len).len
+    }
 
-impl<K: KemCtx, P: PublicKey> AliceInit<K, P> {
-    pub fn initialize<C: SymmetricCtx>(
-        sym_ctx: &mut C,
-        kem_ctx: &mut K,
-        crypto_len: InitCryptoLen,
-        aad: &[u8],
-        dest: &mut [u8],
-    ) -> Self {
-        let init = Initialize::send(crypto_len, false, 0);
+    pub fn initialize(mut suite: S, aad: &[u8], dest: &mut [u8]) -> Self {
+        let init = Initialize::send(&suite, false, 0);
 
         /* EPHEMERAL ENCAPSULATION KEY HANDLING */
 
-        let (encapsulation_key, decapsulation_key) = kem_ctx.generate();
+        let (encapsulation_key, decapsulation_key) = suite.generate();
         dest[init.encapsulation_key].copy_from_slice(&encapsulation_key);
 
-        let mut symmetric = SymmetricState::new(sym_ctx, false, aad);
+        let mut symmetric = SymmetricState::new(&mut suite, false, aad);
 
-        symmetric.mix(sym_ctx, &dest[init.transcript]);
+        symmetric.mix(&mut suite, &dest[init.transcript]);
 
         Self {
+            suite,
             symmetric,
             decapsulation_key,
-            crypto_len: crypto_len.into(),
             fallback_and_public_key: None,
         }
     }
 
-    pub fn resume<C: SymmetricCtx, S: SecretKey>(
-        sym_ctx: &mut C,
-        kem_ctx: &mut K,
-        secret_key: S,
-        crypto_len: CryptoLen,
-        resumption: Resumption<P>,
-        aad: &[u8],
-        payload: &[u8],
-        dest: &mut [u8],
-    ) -> Self {
-        let init = Initialize::send(*crypto_len, true, payload.len());
+    pub fn resume(mut suite: S, resumption: Resumption<S>, aad: &[u8], payload: &[u8], dest: &mut [u8]) -> Self {
+        let init = Initialize::send(&suite, true, payload.len());
 
         /* EPHEMERAL ENCAPSULATION KEY HANDLING */
 
-        let (encapsulation_key, decapsulation_key) = kem_ctx.generate();
+        let (encapsulation_key, decapsulation_key) = suite.generate();
         dest[init.encapsulation_key].copy_from_slice(&encapsulation_key);
 
         /* RESUMPTION HANDLING */
 
-        let mut symmetric = SymmetricState::new(sym_ctx, true, aad);
+        let mut symmetric = SymmetricState::new(&mut suite, true, aad);
 
         dest[init.resumption_token].copy_from_slice(&resumption.token);
-        symmetric.mix(sym_ctx, &dest[init.transcript]);
+        symmetric.mix(&mut suite, &dest[init.transcript]);
 
         // If we are allowing fallback we need the symmetric state from before mixing the
         // secret resumption key.
         let mut fallback = symmetric.clone();
 
-        symmetric.mix(sym_ctx, &resumption.key[..]);
+        symmetric.mix(&mut suite, &resumption.key[..]);
 
         /* PAYLOAD HANDLING */
 
         dest[init.payload].copy_from_slice(payload);
-        symmetric.encrypt_and_mix(sym_ctx, &mut dest[init.payload_encryption]);
+        symmetric.encrypt_and_mix(&mut suite, &mut dest[init.payload_encryption]);
 
         /* SIGNATURE HANDLING */
 
-        symmetric.sign(sym_ctx, crypto_len.tag_len, secret_key, &mut dest[init.sign]);
+        symmetric.sign(&mut suite, &mut dest[init.sign]);
 
         // A fallback handshake must still authenticate the entire init message.
         fallback.set_fallback();
-        fallback.mix(sym_ctx, &dest[init.transcript_fallback]);
+        fallback.mix(&mut suite, &dest[init.transcript_fallback]);
 
         AliceInit {
+            suite,
             symmetric,
             decapsulation_key,
-            crypto_len,
             fallback_and_public_key: Some((fallback, resumption.remote_public_key)),
         }
     }
 
-    pub fn crypto_len(&self) -> CryptoLen {
-        self.crypto_len
+    pub fn suite(&self) -> &S {
+        &self.suite
     }
 
-    pub fn process_reply<C: SymmetricCtx>(
-        self,
-        sym_ctx: &mut C,
-        kem_ctx: &mut K,
-        message: &mut [u8],
-    ) -> Result<AliceReply<P>, Error> {
+    pub fn process_reply(self, message: &mut [u8]) -> Result<AliceReply<S>, Error> {
+        let mut suite = self.suite;
         /* RESUMPTION HANDLING */
 
         let is_resumption = match message.first() {
@@ -178,34 +159,29 @@ impl<K: KemCtx, P: PublicKey> AliceInit<K, P> {
             (None, true) => return Err(Error::Invalid),
         };
 
-        let reply = Reply::recv(self.crypto_len, is_resumption, message.len());
+        let reply = Reply::recv(&suite, is_resumption, message.len());
         if !reply.is_valid {
             return Err(Error::Invalid);
         }
 
         /* CIPHERTEXT HANDLING */
 
-        let shared_secret = kem_ctx
+        let shared_secret = suite
             .decapsulate(self.decapsulation_key, &mut message[reply.kem_ciphertext])
             .ok_or(Error::Inauthentic)?;
 
-        symmetric.mix(sym_ctx, &message[reply.transcript]);
+        symmetric.mix(&mut suite, &message[reply.transcript]);
 
-        symmetric.mix(sym_ctx, &shared_secret[..]);
+        symmetric.mix(&mut suite, &shared_secret[..]);
 
         /* PAYLOAD HANDLING */
 
-        symmetric.decrypt_and_mix(sym_ctx, &mut message[reply.payload_encryption])?;
+        symmetric.decrypt_and_mix(&mut suite, &mut message[reply.payload_encryption])?;
 
         if let Some(mut bobs_public_key) = bobs_public_key {
             /* SIGNATURE HANDLING */
 
-            symmetric.verify(
-                sym_ctx,
-                self.crypto_len.tag_len,
-                &mut bobs_public_key,
-                &mut message[reply.sign],
-            )?;
+            symmetric.verify(&mut suite, &mut bobs_public_key, &mut message[reply.sign])?;
 
             // Resume in 1 round trip.
             Ok(AliceReply::Resume(
@@ -214,81 +190,66 @@ impl<K: KemCtx, P: PublicKey> AliceInit<K, P> {
                 bobs_public_key,
             ))
         } else {
-            Ok(AliceReply::Full(
-                AliceFull { symmetric, crypto_len: self.crypto_len },
-                reply.payload,
-            ))
+            Ok(AliceReply::Full(AliceFull { suite, symmetric }, reply.payload))
         }
     }
 }
 
-impl AliceFull {
-    pub fn crypto_len(&self) -> CryptoLen {
-        self.crypto_len
+impl<S: CryptoSuite> AliceFull<S> {
+    pub fn suite(&self) -> &S {
+        &self.suite
     }
 
-    pub fn set_bobs_crypto_len(&mut self, bobs_public_key_len: usize, bobs_sign_len: usize) {
-        self.crypto_len.bobs_public_key_len = bobs_public_key_len;
-        self.crypto_len.bobs_sign_len = bobs_sign_len;
+    pub fn suite_mut(&mut self) -> &mut S {
+        &mut self.suite
     }
 
-    pub fn confirm_len(tag_len: usize, alices_public_key_len: usize, sign_len: usize, payload_len: usize) -> usize {
-        ConfirmAndFinalize::send(tag_len, alices_public_key_len, sign_len, payload_len).len
+    pub fn confirm_len(&self, payload_len: usize) -> usize {
+        ConfirmAndFinalize::send(
+            self.suite.tag_len(),
+            self.suite.local_public_key_len(),
+            self.suite.local_sign_len(),
+            payload_len,
+        )
+        .len
     }
 
-    pub fn write_confirm<C: SymmetricCtx, S: SecretKey>(
-        self,
-        sym_ctx: &mut C,
-        secret_key: S,
-        local_public_key: &[u8],
-        payload: &[u8],
-        dest: &mut [u8],
-    ) -> AliceConfirm {
-        let Self { mut symmetric, crypto_len } = self;
-        assert_eq!(
-            local_public_key.len(),
-            crypto_len.alices_public_key_len,
-            "unexpected public key length"
-        );
+    pub fn write_confirm(self, payload: &[u8], dest: &mut [u8]) -> AliceConfirm<S> {
+        let Self { mut suite, mut symmetric } = self;
 
         let confirm = ConfirmAndFinalize::send(
-            crypto_len.tag_len,
-            crypto_len.alices_public_key_len,
-            crypto_len.alices_sign_len,
+            suite.tag_len(),
+            suite.local_public_key_len(),
+            suite.local_sign_len(),
             payload.len(),
         );
 
         /* PAYLOAD HANDLING */
 
-        dest[confirm.public_key].copy_from_slice(local_public_key);
+        suite.encode(&mut dest[confirm.public_key]);
         dest[confirm.payload].copy_from_slice(payload);
-        symmetric.encrypt_and_mix(sym_ctx, &mut dest[confirm.payload_encryption]);
+        symmetric.encrypt_and_mix(&mut suite, &mut dest[confirm.payload_encryption]);
 
         /* SIGNATURE HANDLING */
 
-        symmetric.sign(sym_ctx, crypto_len.tag_len, secret_key, &mut dest[confirm.sign]);
+        symmetric.sign(&mut suite, &mut dest[confirm.sign]);
 
-        AliceConfirm { symmetric, crypto_len: self.crypto_len }
+        AliceConfirm { suite, symmetric }
     }
 }
 
-impl AliceConfirm {
-    pub fn crypto_len(&self) -> CryptoLen {
-        self.crypto_len
+impl<S: CryptoSuite> AliceConfirm<S> {
+    pub fn suite(&self) -> &S {
+        &self.suite
     }
 
-    pub fn process_finalize<C: SymmetricCtx, P: PublicKey>(
-        self,
-        sym_ctx: &mut C,
-        decode: impl FnOnce(&[u8]) -> Option<P>,
-        message: &mut [u8],
-    ) -> Result<(HandshakeKey, Range<usize>, P), Error> {
-        let Self { mut symmetric, crypto_len } = self;
+    pub fn process_finalize(self, message: &mut [u8]) -> Result<(HandshakeKey, Range<usize>, S::PublicKey), Error> {
+        let Self { mut suite, mut symmetric } = self;
 
         let finalize = ConfirmAndFinalize::recv(
-            crypto_len.tag_len,
-            crypto_len.bobs_public_key_len,
-            crypto_len.bobs_sign_len,
+            suite.tag_len(),
+            suite.remote_public_key_len(),
+            suite.remote_sign_len(),
             message.len(),
         );
         if !finalize.is_valid {
@@ -297,18 +258,13 @@ impl AliceConfirm {
 
         /* PAYLOAD HANDLING */
 
-        symmetric.decrypt_and_mix(sym_ctx, &mut message[finalize.payload_encryption])?;
+        symmetric.decrypt_and_mix(&mut suite, &mut message[finalize.payload_encryption])?;
 
-        let mut bobs_public_key = decode(&message[finalize.public_key]).ok_or(Error::Inauthentic)?;
+        let mut bobs_public_key = suite.decode(&message[finalize.public_key]).ok_or(Error::Inauthentic)?;
 
         /* SIGNATURE HANDLING */
 
-        symmetric.verify(
-            sym_ctx,
-            crypto_len.tag_len,
-            &mut bobs_public_key,
-            &mut message[finalize.sign],
-        )?;
+        symmetric.verify(&mut suite, &mut bobs_public_key, &mut message[finalize.sign])?;
 
         Ok((symmetric.split(true), finalize.payload, bobs_public_key))
     }
@@ -316,12 +272,9 @@ impl AliceConfirm {
 
 /* BOB HANDSHAKE */
 
-impl<K: KemCtx, P: PublicKey> BobInit<K, P> {
-    pub fn get_resumption_token(
-        crypto_len: CryptoLen,
-        message: &[u8],
-    ) -> Result<Option<[u8; RESUMPTION_TOKEN_LEN]>, Error> {
-        let init = Initialize::recv(*crypto_len, message.len());
+impl<S: CryptoSuite> BobInit<S> {
+    pub fn get_resumption_token(suite: &S, message: &[u8]) -> Result<Option<[u8; RESUMPTION_TOKEN_LEN]>, Error> {
+        let init = Initialize::recv(suite, message.len());
         if init.is_valid {
             Ok(init
                 .is_resumption
@@ -331,28 +284,26 @@ impl<K: KemCtx, P: PublicKey> BobInit<K, P> {
         }
     }
 
-    pub fn process_initialize<C: SymmetricCtx>(
-        sym_ctx: &mut C,
-        kem_ctx: &mut K,
-        crypto_len: CryptoLen,
-        resumption: Option<Resumption<P>>,
+    pub fn process_initialize(
+        mut suite: S,
+        resumption: Option<Resumption<S>>,
         aad: &[u8],
         message: &mut [u8],
     ) -> Result<Self, Error> {
-        let init = Initialize::recv(*crypto_len, message.len());
+        let init = Initialize::recv(&suite, message.len());
         if !init.is_valid {
             return Err(Error::Invalid);
         }
 
         /* EPHEMERAL ENCAPSULATION KEY HANDLING */
 
-        let (kem_ciphertext, shared_secret) = kem_ctx
+        let (kem_ciphertext, shared_secret) = suite
             .encapsulate(&message[init.encapsulation_key])
             .ok_or(Error::Inauthentic)?;
 
-        let mut symmetric = SymmetricState::new(sym_ctx, init.is_resumption, aad);
+        let mut symmetric = SymmetricState::new(&mut suite, init.is_resumption, aad);
 
-        symmetric.mix(sym_ctx, &message[init.transcript]);
+        symmetric.mix(&mut suite, &message[init.transcript]);
 
         if let Some(mut resumption) = resumption {
             // Check that the caller gave us matching resumption data.
@@ -364,23 +315,18 @@ impl<K: KemCtx, P: PublicKey> BobInit<K, P> {
 
             /* RESUMPTION HANDLING */
 
-            symmetric.mix(sym_ctx, &resumption.key[..]);
+            symmetric.mix(&mut suite, &resumption.key[..]);
 
             /* PAYLOAD HANDLING */
 
-            symmetric.decrypt_and_mix(sym_ctx, &mut message[init.payload_encryption])?;
+            symmetric.decrypt_and_mix(&mut suite, &mut message[init.payload_encryption])?;
 
             /* SIGNATURE HANDLING */
 
-            symmetric.verify(
-                sym_ctx,
-                crypto_len.tag_len,
-                &mut resumption.remote_public_key,
-                &mut message[init.sign],
-            )?;
+            symmetric.verify(&mut suite, &mut resumption.remote_public_key, &mut message[init.sign])?;
 
             Ok(Self::Resume(
-                BobResume { symmetric, kem_ciphertext, shared_secret, crypto_len },
+                BobResume { suite, symmetric, kem_ciphertext, shared_secret },
                 init.payload,
                 resumption.remote_public_key,
             ))
@@ -391,111 +337,90 @@ impl<K: KemCtx, P: PublicKey> BobInit<K, P> {
             /* FALLBACK */
 
             symmetric.set_fallback();
-            symmetric.mix(sym_ctx, &message[init.transcript_fallback]);
+            symmetric.mix(&mut suite, &message[init.transcript_fallback]);
 
-            Ok(Self::Full(BobFull {
-                symmetric,
-                kem_ciphertext,
-                shared_secret,
-                crypto_len,
-            }))
+            Ok(Self::Full(BobFull { suite, symmetric, kem_ciphertext, shared_secret }))
         } else {
-            Ok(Self::Full(BobFull {
-                symmetric,
-                kem_ciphertext,
-                shared_secret,
-                crypto_len,
-            }))
+            Ok(Self::Full(BobFull { suite, symmetric, kem_ciphertext, shared_secret }))
         }
     }
 }
 
-impl<K: KemCtx> BobResume<K> {
-    pub fn crypto_len(&self) -> CryptoLen {
-        self.crypto_len
+impl<S: CryptoSuite> BobResume<S> {
+    pub fn suite(&self) -> &S {
+        &self.suite
     }
 
     pub fn reply_len(&self, payload_len: usize) -> usize {
-        Reply::send(self.crypto_len, true, payload_len).len
+        Reply::send(&self.suite, true, payload_len).len
     }
 
-    pub fn write_reply<C: SymmetricCtx, S: SecretKey>(
-        self,
-        sym_ctx: &mut C,
-        secret_key: S,
-        payload: &[u8],
-        dest: &mut [u8],
-    ) -> HandshakeKey {
-        let Self { mut symmetric, shared_secret, kem_ciphertext, crypto_len } = self;
-        let reply = Reply::send(crypto_len, true, payload.len());
+    pub fn write_reply(self, payload: &[u8], dest: &mut [u8]) -> HandshakeKey {
+        let Self { mut suite, mut symmetric, shared_secret, kem_ciphertext } = self;
+        let reply = Reply::send(&suite, true, payload.len());
 
         /* KEM CIPHERTEXT HANDLING */
 
         dest[0] = 1;
         dest[reply.kem_ciphertext].copy_from_slice(&kem_ciphertext);
-        symmetric.mix(sym_ctx, &dest[reply.transcript]);
+        symmetric.mix(&mut suite, &dest[reply.transcript]);
 
-        symmetric.mix(sym_ctx, &shared_secret[..]);
+        symmetric.mix(&mut suite, &shared_secret[..]);
 
         /* PAYLOAD HANDLING */
 
         dest[reply.payload].copy_from_slice(payload);
-        symmetric.encrypt_and_mix(sym_ctx, &mut dest[reply.payload_encryption]);
+        symmetric.encrypt_and_mix(&mut suite, &mut dest[reply.payload_encryption]);
 
         /* SIGNATURE HANDLING */
 
-        symmetric.sign(sym_ctx, crypto_len.tag_len, secret_key, &mut dest[reply.sign]);
+        symmetric.sign(&mut suite, &mut dest[reply.sign]);
 
         symmetric.split(false)
     }
 }
 
-impl<K: KemCtx> BobFull<K> {
-    pub fn crypto_len(&self) -> CryptoLen {
-        self.crypto_len
+impl<S: CryptoSuite> BobFull<S> {
+    pub fn suite(&self) -> &S {
+        &self.suite
     }
 
     pub fn reply_len(&self, payload_len: usize) -> usize {
-        Reply::send(self.crypto_len, false, payload_len).len
+        Reply::send(&self.suite, false, payload_len).len
     }
 
-    pub fn write_reply<C: SymmetricCtx>(self, sym_ctx: &mut C, insecure_payload: &[u8], dest: &mut [u8]) -> BobReply {
-        let Self { mut symmetric, shared_secret, kem_ciphertext, crypto_len } = self;
-        let reply = Reply::send(self.crypto_len, false, insecure_payload.len());
+    pub fn write_reply(self, insecure_payload: &[u8], dest: &mut [u8]) -> BobReply<S> {
+        let Self { mut suite, mut symmetric, shared_secret, kem_ciphertext } = self;
+        let reply = Reply::send(&suite, false, insecure_payload.len());
 
         /* KEM CIPHERTEXT HANDLING */
 
         dest[0] = 0;
         dest[reply.kem_ciphertext].copy_from_slice(&kem_ciphertext);
-        symmetric.mix(sym_ctx, &dest[reply.transcript]);
+        symmetric.mix(&mut suite, &dest[reply.transcript]);
 
-        symmetric.mix(sym_ctx, &shared_secret[..]);
+        symmetric.mix(&mut suite, &shared_secret[..]);
 
         /* PAYLOAD HANDLING */
 
         dest[reply.payload].copy_from_slice(insecure_payload);
-        symmetric.encrypt_and_mix(sym_ctx, &mut dest[reply.payload_encryption]);
+        symmetric.encrypt_and_mix(&mut suite, &mut dest[reply.payload_encryption]);
 
-        BobReply { symmetric, crypto_len }
+        BobReply { suite, symmetric }
     }
 }
 
-impl BobReply {
-    pub fn crypto_len(&self) -> CryptoLen {
-        self.crypto_len
+impl<S: CryptoSuite> BobReply<S> {
+    pub fn suite(&self) -> &S {
+        &self.suite
     }
 
-    pub fn process_confirm<C: SymmetricCtx, P: PublicKey>(
-        self,
-        sym_ctx: &mut C,
-        decode: impl FnOnce(&[u8]) -> Option<P>,
-        message: &mut [u8],
-    ) -> Result<(BobConfirm, Range<usize>, P), Error> {
-        let Self { mut symmetric, crypto_len } = self;
+    pub fn process_confirm(self, message: &mut [u8]) -> Result<(BobConfirm<S>, Range<usize>, S::PublicKey), Error> {
+        let Self { mut suite, mut symmetric } = self;
         let confirm = ConfirmAndFinalize::recv(
-            crypto_len.tag_len,
-            crypto_len.alices_public_key_len,
-            crypto_len.alices_sign_len,
+            suite.tag_len(),
+            suite.remote_public_key_len(),
+            suite.remote_sign_len(),
             message.len(),
         );
         if !confirm.is_valid {
@@ -504,115 +429,53 @@ impl BobReply {
 
         /* PAYLOAD HANDLING */
 
-        symmetric.decrypt_and_mix(sym_ctx, &mut message[confirm.payload_encryption])?;
+        symmetric.decrypt_and_mix(&mut suite, &mut message[confirm.payload_encryption])?;
 
-        let mut alices_public_key = decode(&message[confirm.public_key]).ok_or(Error::Inauthentic)?;
+        let mut alices_public_key = suite.decode(&message[confirm.public_key]).ok_or(Error::Inauthentic)?;
 
         /* SIGNATURE HANDLING */
 
-        symmetric.verify(
-            sym_ctx,
-            crypto_len.tag_len,
-            &mut alices_public_key,
-            &mut message[confirm.sign],
-        )?;
+        symmetric.verify(&mut suite, &mut alices_public_key, &mut message[confirm.sign])?;
 
-        Ok((BobConfirm { symmetric, crypto_len }, confirm.payload, alices_public_key))
+        Ok((BobConfirm { suite, symmetric }, confirm.payload, alices_public_key))
     }
 }
 
-impl BobConfirm {
-    pub fn crypto_len(&self) -> CryptoLen {
-        self.crypto_len
+impl<S: CryptoSuite> BobConfirm<S> {
+    pub fn suite(&self) -> &S {
+        &self.suite
     }
 
     pub fn finalize_len(&self, payload_len: usize) -> usize {
         ConfirmAndFinalize::send(
-            self.crypto_len.tag_len,
-            self.crypto_len.bobs_public_key_len,
-            self.crypto_len.bobs_sign_len,
+            self.suite.tag_len(),
+            self.suite.local_public_key_len(),
+            self.suite.local_sign_len(),
             payload_len,
         )
         .len
     }
 
-    pub fn write_finalize<C: SymmetricCtx, S: SecretKey>(
-        self,
-        sym_ctx: &mut C,
-        secret_key: S,
-        local_public_key: &[u8],
-        payload: &[u8],
-        dest: &mut [u8],
-    ) -> HandshakeKey {
-        let Self { mut symmetric, crypto_len } = self;
-        assert_eq!(
-            local_public_key.len(),
-            crypto_len.bobs_public_key_len,
-            "unexpected public key length"
-        );
+    pub fn write_finalize(self, payload: &[u8], dest: &mut [u8]) -> HandshakeKey {
+        let Self { mut suite, mut symmetric } = self;
 
         let confirm = ConfirmAndFinalize::send(
-            crypto_len.tag_len,
-            crypto_len.bobs_public_key_len,
-            crypto_len.bobs_sign_len,
+            suite.tag_len(),
+            suite.local_public_key_len(),
+            suite.local_sign_len(),
             payload.len(),
         );
 
         /* PAYLOAD HANDLING */
 
-        dest[confirm.public_key].copy_from_slice(local_public_key);
+        suite.encode(&mut dest[confirm.public_key]);
         dest[confirm.payload].copy_from_slice(payload);
-        symmetric.encrypt_and_mix(sym_ctx, &mut dest[confirm.payload_encryption]);
+        symmetric.encrypt_and_mix(&mut suite, &mut dest[confirm.payload_encryption]);
 
         /* SIGNATURE HANDLING */
 
-        symmetric.sign(sym_ctx, crypto_len.tag_len, secret_key, &mut dest[confirm.sign]);
+        symmetric.sign(&mut suite, &mut dest[confirm.sign]);
 
         symmetric.split(false)
-    }
-}
-
-impl<K: KemCtx, P: PublicKey> Clone for AliceInit<K, P>
-where
-    P: Clone,
-    K::DecapsulationKey: Clone,
-{
-    fn clone(&self) -> Self {
-        Self {
-            symmetric: self.symmetric.clone(),
-            decapsulation_key: self.decapsulation_key.clone(),
-            crypto_len: self.crypto_len,
-            fallback_and_public_key: self.fallback_and_public_key.clone(),
-        }
-    }
-}
-
-impl<K: KemCtx> Clone for BobResume<K>
-where
-    K::Ciphertext: Clone,
-    K::SharedSecret: Clone,
-{
-    fn clone(&self) -> Self {
-        Self {
-            symmetric: self.symmetric.clone(),
-            kem_ciphertext: self.kem_ciphertext.clone(),
-            shared_secret: self.shared_secret.clone(),
-            crypto_len: self.crypto_len,
-        }
-    }
-}
-
-impl<K: KemCtx> Clone for BobFull<K>
-where
-    K::Ciphertext: Clone,
-    K::SharedSecret: Clone,
-{
-    fn clone(&self) -> Self {
-        Self {
-            symmetric: self.symmetric.clone(),
-            kem_ciphertext: self.kem_ciphertext.clone(),
-            shared_secret: self.shared_secret.clone(),
-            crypto_len: self.crypto_len,
-        }
     }
 }

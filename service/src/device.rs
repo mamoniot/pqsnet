@@ -285,10 +285,14 @@ impl Device {
         false
     }
 
-
-    fn recv_reply(&self, handshake_id: u128, uid: usize, state: AliceInit<SupportedKem, PublicKey>, message: &mut [u8]) {
-        match state.process_reply(&mut sym, kem, message)
-        {
+    fn recv_reply(
+        &self,
+        handshake_id: u128,
+        uid: usize,
+        state: AliceInit<SupportedKem, PublicKey>,
+        message: &mut [u8],
+    ) {
+        match state.process_reply(&mut sym, kem, message) {
             Ok(AliceReply::Full(state, payload_range)) => {
                 let payload = match to_vec(Vec::new(), &BobInsecurePayload { suite }) {
                     Ok(p) => p,

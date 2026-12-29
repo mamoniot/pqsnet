@@ -2,7 +2,7 @@ use core::{fmt, ops::Range};
 
 use zeroize::Zeroizing;
 
-use crate::{KdfCtx, PublicKey, SecretKey, SymmetricCtx};
+use crate::{KdfSuite, PublicKeySuite, SecretKeySuite, SymmetricSuite};
 
 /* NIST SECURITY CATEGORIES */
 
@@ -101,10 +101,10 @@ pub struct SymmetricKeys {
 }
 
 #[derive(Clone)]
-pub struct Resumption<P: PublicKey> {
+pub struct Resumption<S: PublicKeySuite> {
     pub token: [u8; RESUMPTION_TOKEN_LEN],
     pub key: Zeroizing<[u8; RESUMPTION_KEY_LEN]>,
-    pub remote_public_key: P,
+    pub remote_public_key: S::PublicKey,
 }
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
@@ -139,7 +139,7 @@ impl SymmetricState {
         self.buf[CHANNEL_BINDING_RANGE].try_into().unwrap()
     }
 
-    pub fn mix<C: SymmetricCtx>(&mut self, ctx: &mut C, shared_data: &[u8]) {
+    pub fn mix<S: SymmetricSuite>(&mut self, ctx: &mut S, shared_data: &[u8]) {
         let new_buf = Zeroizing::new(ctx.kdf(self.chaining_domain(), shared_data));
 
         /* SYMMETRIC STATE WRITE */
@@ -149,7 +149,7 @@ impl SymmetricState {
         self.buf[STEP_NO_IDX] += 1;
     }
 
-    pub fn new<C: SymmetricCtx>(ctx: &mut C, is_resumption: bool, aad: &[u8]) -> Self {
+    pub fn new<S: SymmetricSuite>(ctx: &mut S, is_resumption: bool, aad: &[u8]) -> Self {
         let mut ret = Self { buf: Zeroizing::new([0u8; _]) };
 
         /* SYMMETRIC STATE WRITE */
@@ -168,25 +168,25 @@ impl SymmetricState {
         self.buf[STEP_NO_IDX] |= FALLBACK_FLAG;
     }
 
-    pub fn encrypt_and_mix<C: SymmetricCtx>(&mut self, ctx: &mut C, plaintext_and_tag: &mut [u8]) {
-        ctx.encrypt_in_place(
+    pub fn encrypt_and_mix<S: SymmetricSuite>(&mut self, suite: &mut S, plaintext_and_tag: &mut [u8]) {
+        suite.encrypt_in_place(
             self.cipher_key(),
             self.buf[STEP_NO_IDX],
             self.channel_binding(),
             plaintext_and_tag,
         );
 
-        self.mix(ctx, plaintext_and_tag);
+        self.mix(suite, plaintext_and_tag);
     }
 
-    pub fn decrypt_and_mix<C: SymmetricCtx>(
+    pub fn decrypt_and_mix<S: SymmetricSuite>(
         &mut self,
-        ctx: &mut C,
+        suite: &mut S,
         ciphertext_and_tag: &mut [u8],
     ) -> Result<(), Error> {
-        let new_buf = Zeroizing::new(ctx.kdf(self.chaining_domain(), ciphertext_and_tag));
+        let new_buf = Zeroizing::new(suite.kdf(self.chaining_domain(), ciphertext_and_tag));
 
-        let auth = ctx.decrypt_in_place(
+        let auth = suite.decrypt_in_place(
             self.cipher_key(),
             self.buf[STEP_NO_IDX],
             self.channel_binding(),
@@ -201,39 +201,37 @@ impl SymmetricState {
         auth.ok_or(Error::Inauthentic)
     }
 
-    pub fn sign<C: SymmetricCtx, S: SecretKey>(
-        &mut self,
-        ctx: &mut C,
-        tag_len: usize,
-        secret_key: S,
-        sign_dest: &mut [u8],
-    ) {
-        let ciphertext_end = sign_dest.len() - tag_len;
+    pub fn sign<S: SymmetricSuite + SecretKeySuite>(&mut self, suite: &mut S, sign_dest: &mut [u8]) {
+        let ciphertext_end = sign_dest.len() - suite.tag_len();
 
-        secret_key.sign(
+        suite.sign(
             HANDSHAKE_SIGN_DOMAIN,
             self.channel_binding(),
             &mut sign_dest[..ciphertext_end],
         );
 
-        self.encrypt_and_mix(ctx, sign_dest);
+        self.encrypt_and_mix(suite, sign_dest);
     }
 
-    pub fn verify<C: SymmetricCtx, P: PublicKey>(
+    pub fn verify<S: SymmetricSuite + PublicKeySuite>(
         &mut self,
-        ctx: &mut C,
-        tag_len: usize,
-        public_key: &mut P,
+        suite: &mut S,
+        public_key: &mut S::PublicKey,
         sign: &mut [u8],
     ) -> Result<(), Error> {
         let sign_channel_binding = *self.channel_binding();
 
-        self.decrypt_and_mix(ctx, sign)?;
+        self.decrypt_and_mix(suite, sign)?;
 
-        let ciphertext_end = sign.len() - tag_len;
+        let ciphertext_end = sign.len() - suite.tag_len();
 
-        public_key
-            .verify(HANDSHAKE_SIGN_DOMAIN, &sign_channel_binding, &sign[..ciphertext_end])
+        suite
+            .verify(
+                public_key,
+                HANDSHAKE_SIGN_DOMAIN,
+                &sign_channel_binding,
+                &sign[..ciphertext_end],
+            )
             .ok_or(Error::Inauthentic)
     }
 
@@ -244,14 +242,14 @@ impl SymmetricState {
 }
 
 impl HandshakeKey {
-    pub fn derive<C: KdfCtx>(&self, ctx: &mut C) -> SymmetricKeys {
+    pub fn derive<S: KdfSuite>(&self, ctx: &mut S) -> SymmetricKeys {
         SymmetricKeys {
             buf: Zeroizing::new(ctx.kdf(&self.buf, &[])),
             is_alice: self.is_alice,
         }
     }
 
-    pub fn derive_with_key_material<C: KdfCtx>(&self, ctx: &mut C, key_material: &[u8]) -> SymmetricKeys {
+    pub fn derive_with_key_material<S: KdfSuite>(&self, ctx: &mut S, key_material: &[u8]) -> SymmetricKeys {
         SymmetricKeys {
             buf: Zeroizing::new(ctx.kdf(&self.buf, key_material)),
             is_alice: self.is_alice,
@@ -282,7 +280,7 @@ impl SymmetricKeys {
         (&self.buf[range]).try_into().unwrap()
     }
 
-    pub fn send_resumption<P: PublicKey>(&self, remote_public_key: P) -> Resumption<P> {
+    pub fn send_resumption<S: PublicKeySuite>(&self, remote_public_key: S::PublicKey) -> Resumption<S> {
         Resumption {
             token: *self.send_resumption_token(),
             key: Zeroizing::new(*self.resumption_key()),
@@ -290,7 +288,7 @@ impl SymmetricKeys {
         }
     }
 
-    pub fn recv_resumption<P: PublicKey>(&self, remote_public_key: P) -> Resumption<P> {
+    pub fn recv_resumption<S: PublicKeySuite>(&self, remote_public_key: S::PublicKey) -> Resumption<S> {
         Resumption {
             token: *self.recv_resumption_token(),
             key: Zeroizing::new(*self.resumption_key()),

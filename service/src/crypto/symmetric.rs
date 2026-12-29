@@ -1,4 +1,4 @@
-use psqnet_transport::{CIPHER_KEY_LEN, DOMAIN_LEN, KDF_OUTPUT_LEN, KdfCtx, SymmetricCtx};
+use psqnet_transport::{CIPHER_KEY_LEN, DOMAIN_LEN, KDF_OUTPUT_LEN, KdfSuite, SymmetricSuite};
 
 use crate::crypto::{AES_256_GCM, AlgNo};
 
@@ -6,7 +6,7 @@ pub enum SupportedCipher {
     Aes256Gcm(),
 }
 
-impl SymmetricCtx for SupportedCipher {
+impl SymmetricSuite for SupportedCipher {
     fn encrypt_in_place(&mut self, key: &[u8; CIPHER_KEY_LEN], domain: u8, aad: &[u8], plaintext_and_tag: &mut [u8]) {
         match self {
             SupportedCipher::Aes256Gcm() => todo!(),
@@ -26,7 +26,7 @@ impl SymmetricCtx for SupportedCipher {
     }
 }
 
-impl KdfCtx for SupportedCipher {
+impl KdfSuite for SupportedCipher {
     fn kdf(&mut self, domain: &[u8; DOMAIN_LEN], key_material: &[u8]) -> [u8; KDF_OUTPUT_LEN] {
         todo!("shake256")
     }
