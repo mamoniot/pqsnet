@@ -1,26 +1,35 @@
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::{
+    net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4},
+    ops::Range,
+};
+
+use arrayvec::ArrayVec;
+use serde::{Deserialize, Serialize};
 
 /// Port no is the truncated sha3-256 of my cat's name.
 pub const DEFAULT_PORT_NO: u16 = 40720;
 
-pub enum InternalEndpoint {
-    Ipv4(Ipv4Addr),
-    SocketV4(SocketAddrV4),
+#[derive(Serialize, Deserialize)]
+pub enum Routing {
+    Ipv4Udp(Ipv4Range),
+    Ipv4Tcp(Ipv4Range),
+    Ipv4(Ipv4Range),
 }
 
-pub enum InternalRouting {
-    Ipv4Cidr(Ipv4Cidr),
+#[derive(Serialize, Deserialize)]
+pub enum Endpoint {
+    Ip(SocketAddr),
 }
 
-pub enum ExternalEndpoint {
-    UdpIpAddrPort40720(IpAddr),
-    // TcpIpAddrPort40720(IpAddr),
-    UdpSocketAddr(SocketAddr),
-    // TcpSocketAddr(SocketAddr),
-    // Url(String),
+#[derive(Serialize, Deserialize)]
+pub struct Ipv4Range {
+    pub max_ports: Range<u16>,
+    pub address: ArrayVec<u8, 4>,
+    pub min_ports: Range<u16>,
 }
 
-pub struct Ipv4Cidr {
-    pub address: Ipv4Addr,
-    pub network_length: u8,
+impl Routing {
+    pub fn is_sub_route(&self, other: &Self) -> bool {
+        todo!()
+    }
 }

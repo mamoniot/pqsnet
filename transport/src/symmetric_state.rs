@@ -201,10 +201,16 @@ impl SymmetricState {
         auth.ok_or(Error::Inauthentic)
     }
 
-    pub fn sign<S: SymmetricSuite + SecretKeySuite>(&mut self, suite: &mut S, sign_dest: &mut [u8]) {
+    pub fn sign<'a, S: SymmetricSuite + SecretKeySuite>(
+        &mut self,
+        suite: &mut S,
+        secret_key: S::SecretKey<'a>,
+        sign_dest: &mut [u8],
+    ) {
         let ciphertext_end = sign_dest.len() - suite.tag_len();
 
         suite.sign(
+            secret_key,
             HANDSHAKE_SIGN_DOMAIN,
             self.channel_binding(),
             &mut sign_dest[..ciphertext_end],

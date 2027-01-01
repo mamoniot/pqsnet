@@ -1,6 +1,6 @@
 use core::ops::Range;
 
-use crate::{CryptoSuite, RESUMPTION_TOKEN_LEN};
+use crate::{CipherSuite, RESUMPTION_TOKEN_LEN};
 
 pub struct Initialize {
     pub encapsulation_key: Range<usize>,
@@ -35,7 +35,7 @@ pub struct ConfirmAndFinalize {
 }
 
 impl Initialize {
-    pub fn send<C: CryptoSuite>(suite: &C, is_resumption: bool, payload_len: usize) -> Self {
+    pub fn send<C: CipherSuite>(suite: &C, is_resumption: bool, payload_len: usize) -> Self {
         let encapsulation_key_start = 0;
         let resumption_token_start = encapsulation_key_start + suite.encapsulation_key_len();
         let payload_start = resumption_token_start + RESUMPTION_TOKEN_LEN;
@@ -66,7 +66,7 @@ impl Initialize {
         }
     }
 
-    pub fn recv<C: CryptoSuite>(suite: &C, len: usize) -> Self {
+    pub fn recv<C: CipherSuite>(suite: &C, len: usize) -> Self {
         let encapsulation_key_start = 0;
         let resumption_token_start = encapsulation_key_start + suite.encapsulation_key_len();
         let payload_start = resumption_token_start + RESUMPTION_TOKEN_LEN;
@@ -91,7 +91,7 @@ impl Initialize {
 }
 
 impl Reply {
-    pub fn send<S: CryptoSuite>(suite: &S, is_resumption: bool, payload_len: usize) -> Self {
+    pub fn send<S: CipherSuite>(suite: &S, is_resumption: bool, payload_len: usize) -> Self {
         let kem_ciphertext_start = 1;
         let payload_start = kem_ciphertext_start + suite.kem_ciphertext_len();
         let payload_tag_start = payload_start + suite.tag_len();
@@ -110,7 +110,7 @@ impl Reply {
         }
     }
 
-    pub fn recv<S: CryptoSuite>(suite: &S, is_resumption: bool, len: usize) -> Self {
+    pub fn recv<S: CipherSuite>(suite: &S, is_resumption: bool, len: usize) -> Self {
         let kem_ciphertext_start = 1;
         let payload_start = kem_ciphertext_start + suite.kem_ciphertext_len();
 

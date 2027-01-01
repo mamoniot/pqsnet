@@ -2,44 +2,44 @@ use core::ops::Range;
 
 use constant_time_eq::constant_time_eq_32;
 
-use crate::{CryptoSuite, Error, HandshakeKey, RESUMPTION_TOKEN_LEN, Resumption, SymmetricState, protocol::*};
+use crate::{CipherSuite, Error, HandshakeKey, RESUMPTION_TOKEN_LEN, Resumption, SymmetricState, protocol::*};
 
 /* ALICE STATE MACHINE */
 
 #[derive(Clone)]
-pub struct AliceInit<S: CryptoSuite> {
+pub struct AliceInit<S: CipherSuite> {
     suite: S,
     symmetric: SymmetricState,
     decapsulation_key: S::DecapsulationKey,
     fallback_and_public_key: Option<(SymmetricState, S::PublicKey)>,
 }
 
-pub enum AliceReply<S: CryptoSuite> {
+pub enum AliceReply<S: CipherSuite> {
     Full(AliceFull<S>, Range<usize>),
     Resume(HandshakeKey, Range<usize>, S::PublicKey),
 }
 
 #[derive(Clone)]
-pub struct AliceFull<S: CryptoSuite> {
+pub struct AliceFull<S: CipherSuite> {
     suite: S,
     symmetric: SymmetricState,
 }
 
 #[derive(Clone)]
-pub struct AliceConfirm<S: CryptoSuite> {
+pub struct AliceConfirm<S: CipherSuite> {
     suite: S,
     symmetric: SymmetricState,
 }
 
 /* BOB STATE MACHINE */
 
-pub enum BobInit<S: CryptoSuite> {
+pub enum BobInit<S: CipherSuite> {
     Full(BobFull<S>),
     Resume(BobResume<S>, Range<usize>, S::PublicKey),
 }
 
 #[derive(Clone)]
-pub struct BobResume<S: CryptoSuite> {
+pub struct BobResume<S: CipherSuite> {
     suite: S,
     symmetric: SymmetricState,
     kem_ciphertext: S::Ciphertext,
@@ -47,7 +47,7 @@ pub struct BobResume<S: CryptoSuite> {
 }
 
 #[derive(Clone)]
-pub struct BobFull<S: CryptoSuite> {
+pub struct BobFull<S: CipherSuite> {
     suite: S,
     symmetric: SymmetricState,
     kem_ciphertext: S::Ciphertext,
@@ -55,20 +55,20 @@ pub struct BobFull<S: CryptoSuite> {
 }
 
 #[derive(Clone)]
-pub struct BobReply<S: CryptoSuite> {
+pub struct BobReply<S: CipherSuite> {
     suite: S,
     symmetric: SymmetricState,
 }
 
 #[derive(Clone)]
-pub struct BobConfirm<S: CryptoSuite> {
+pub struct BobConfirm<S: CipherSuite> {
     suite: S,
     symmetric: SymmetricState,
 }
 
 /* ALICE HANDSHAKE */
 
-impl<S: CryptoSuite> AliceInit<S> {
+impl<S: CipherSuite> AliceInit<S> {
     pub fn initialize_len(suite: &S) -> usize {
         Initialize::send(suite, false, 0).len
     }
@@ -97,7 +97,14 @@ impl<S: CryptoSuite> AliceInit<S> {
         }
     }
 
-    pub fn resume(mut suite: S, resumption: Resumption<S>, aad: &[u8], payload: &[u8], dest: &mut [u8]) -> Self {
+    pub fn resume<'a>(
+        mut suite: S,
+        secret_key: S::SecretKey<'a>,
+        resumption: Resumption<S>,
+        aad: &[u8],
+        payload: &[u8],
+        dest: &mut [u8],
+    ) -> Self {
         let init = Initialize::send(&suite, true, payload.len());
 
         /* EPHEMERAL ENCAPSULATION KEY HANDLING */
@@ -125,7 +132,7 @@ impl<S: CryptoSuite> AliceInit<S> {
 
         /* SIGNATURE HANDLING */
 
-        symmetric.sign(&mut suite, &mut dest[init.sign]);
+        symmetric.sign(&mut suite, secret_key, &mut dest[init.sign]);
 
         // A fallback handshake must still authenticate the entire init message.
         fallback.set_fallback();
@@ -195,7 +202,7 @@ impl<S: CryptoSuite> AliceInit<S> {
     }
 }
 
-impl<S: CryptoSuite> AliceFull<S> {
+impl<S: CipherSuite> AliceFull<S> {
     pub fn suite(&self) -> &S {
         &self.suite
     }
@@ -214,7 +221,7 @@ impl<S: CryptoSuite> AliceFull<S> {
         .len
     }
 
-    pub fn write_confirm(self, payload: &[u8], dest: &mut [u8]) -> AliceConfirm<S> {
+    pub fn write_confirm<'a>(self, mut secret_key: S::SecretKey<'a>, payload: &[u8], dest: &mut [u8]) -> AliceConfirm<S> {
         let Self { mut suite, mut symmetric } = self;
 
         let confirm = ConfirmAndFinalize::send(
@@ -226,19 +233,19 @@ impl<S: CryptoSuite> AliceFull<S> {
 
         /* PAYLOAD HANDLING */
 
-        suite.encode(&mut dest[confirm.public_key]);
+        suite.encode(&mut secret_key, &mut dest[confirm.public_key]);
         dest[confirm.payload].copy_from_slice(payload);
         symmetric.encrypt_and_mix(&mut suite, &mut dest[confirm.payload_encryption]);
 
         /* SIGNATURE HANDLING */
 
-        symmetric.sign(&mut suite, &mut dest[confirm.sign]);
+        symmetric.sign(&mut suite, secret_key, &mut dest[confirm.sign]);
 
         AliceConfirm { suite, symmetric }
     }
 }
 
-impl<S: CryptoSuite> AliceConfirm<S> {
+impl<S: CipherSuite> AliceConfirm<S> {
     pub fn suite(&self) -> &S {
         &self.suite
     }
@@ -272,7 +279,7 @@ impl<S: CryptoSuite> AliceConfirm<S> {
 
 /* BOB HANDSHAKE */
 
-impl<S: CryptoSuite> BobInit<S> {
+impl<S: CipherSuite> BobInit<S> {
     pub fn get_resumption_token(suite: &S, message: &[u8]) -> Result<Option<[u8; RESUMPTION_TOKEN_LEN]>, Error> {
         let init = Initialize::recv(suite, message.len());
         if init.is_valid {
@@ -346,7 +353,7 @@ impl<S: CryptoSuite> BobInit<S> {
     }
 }
 
-impl<S: CryptoSuite> BobResume<S> {
+impl<S: CipherSuite> BobResume<S> {
     pub fn suite(&self) -> &S {
         &self.suite
     }
@@ -355,7 +362,7 @@ impl<S: CryptoSuite> BobResume<S> {
         Reply::send(&self.suite, true, payload_len).len
     }
 
-    pub fn write_reply(self, payload: &[u8], dest: &mut [u8]) -> HandshakeKey {
+    pub fn write_reply<'a>(self, secret_key: S::SecretKey<'a>, payload: &[u8], dest: &mut [u8]) -> HandshakeKey {
         let Self { mut suite, mut symmetric, shared_secret, kem_ciphertext } = self;
         let reply = Reply::send(&suite, true, payload.len());
 
@@ -374,13 +381,13 @@ impl<S: CryptoSuite> BobResume<S> {
 
         /* SIGNATURE HANDLING */
 
-        symmetric.sign(&mut suite, &mut dest[reply.sign]);
+        symmetric.sign(&mut suite, secret_key, &mut dest[reply.sign]);
 
         symmetric.split(false)
     }
 }
 
-impl<S: CryptoSuite> BobFull<S> {
+impl<S: CipherSuite> BobFull<S> {
     pub fn suite(&self) -> &S {
         &self.suite
     }
@@ -410,7 +417,7 @@ impl<S: CryptoSuite> BobFull<S> {
     }
 }
 
-impl<S: CryptoSuite> BobReply<S> {
+impl<S: CipherSuite> BobReply<S> {
     pub fn suite(&self) -> &S {
         &self.suite
     }
@@ -441,7 +448,7 @@ impl<S: CryptoSuite> BobReply<S> {
     }
 }
 
-impl<S: CryptoSuite> BobConfirm<S> {
+impl<S: CipherSuite> BobConfirm<S> {
     pub fn suite(&self) -> &S {
         &self.suite
     }
@@ -456,7 +463,7 @@ impl<S: CryptoSuite> BobConfirm<S> {
         .len
     }
 
-    pub fn write_finalize(self, payload: &[u8], dest: &mut [u8]) -> HandshakeKey {
+    pub fn write_finalize<'a>(self, mut secret_key: S::SecretKey<'a>, payload: &[u8], dest: &mut [u8]) -> HandshakeKey {
         let Self { mut suite, mut symmetric } = self;
 
         let confirm = ConfirmAndFinalize::send(
@@ -468,13 +475,13 @@ impl<S: CryptoSuite> BobConfirm<S> {
 
         /* PAYLOAD HANDLING */
 
-        suite.encode(&mut dest[confirm.public_key]);
+        suite.encode(&mut secret_key, &mut dest[confirm.public_key]);
         dest[confirm.payload].copy_from_slice(payload);
         symmetric.encrypt_and_mix(&mut suite, &mut dest[confirm.payload_encryption]);
 
         /* SIGNATURE HANDLING */
 
-        symmetric.sign(&mut suite, &mut dest[confirm.sign]);
+        symmetric.sign(&mut suite, secret_key, &mut dest[confirm.sign]);
 
         symmetric.split(false)
     }

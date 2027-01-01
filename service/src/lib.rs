@@ -19,3 +19,12 @@ pub mod peer;
 pub mod device_policy;
 
 pub mod device;
+
+// #[macro_export]
+macro_rules! debug_unreachable {
+    ($name: expr) => {
+        tracing::error!($name);
+        debug_assert!(false, $name);
+    };
+}
+pub(crate) use debug_unreachable;

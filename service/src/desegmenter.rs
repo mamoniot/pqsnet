@@ -265,9 +265,6 @@ impl<M: InitableMem> Desegmenter<M> {
     }
 }
 
-unsafe impl<M: InitableMem> Send for Desegmenter<M> {}
-unsafe impl<M: InitableMem> Sync for Desegmenter<M> {}
-
 pub struct PrefixMem(Vec<u8>);
 
 impl InitableMem for PrefixMem {

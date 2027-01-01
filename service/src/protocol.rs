@@ -1,9 +1,9 @@
 use std::ops::Range;
 
-use psqnet_transport::NIST_CATEGORY_1_LEN;
+use psqnet_transport::{NIST_CATEGORY_1_LEN, NIST_CATEGORY_5_LEN};
 use serde::{Deserialize, Serialize};
 
-use crate::crypto::CipherSuite;
+use crate::crypto::EncodedCert;
 
 pub type SocketId = usize;
 
@@ -14,15 +14,15 @@ pub const HANDSHAKE_ID_LEN: usize = NIST_CATEGORY_1_LEN;
 pub const HANDSHAKE_ID_END: usize = HANDSHAKE_ID_START + HANDSHAKE_ID_LEN;
 pub const HANDSHAKE_ID_RANGE: Range<usize> = HANDSHAKE_ID_START..HANDSHAKE_ID_END;
 
-pub const CIPHER_SUITE_START: usize = HANDSHAKE_ID_END;
-pub const CIPHER_SUITE_LEN: usize = 8;
-pub const CIPHER_SUITE_END: usize = CIPHER_SUITE_START + CIPHER_SUITE_LEN;
-pub const CIPHER_SUITE_RANGE: Range<usize> = CIPHER_SUITE_START..CIPHER_SUITE_END;
+pub const ALICE_CIPHER_SUITE_START: usize = HANDSHAKE_ID_END;
+pub const ALICE_CIPHER_SUITE_LEN: usize = 6;
+pub const ALICE_CIPHER_SUITE_END: usize = ALICE_CIPHER_SUITE_START + ALICE_CIPHER_SUITE_LEN;
+pub const ALICE_CIPHER_SUITE_RANGE: Range<usize> = ALICE_CIPHER_SUITE_START..ALICE_CIPHER_SUITE_END;
 
 pub const HANDSHAKE_HEADER_END: usize = HANDSHAKE_ID_END;
 pub const HANDSHAKE_HEADER_RANGE: Range<usize> = 0..HANDSHAKE_HEADER_END;
-pub const MESSAGE_START: usize = CIPHER_SUITE_END;
-pub const PRE_MESSAGE_START: usize = CIPHER_SUITE_START;
+pub const MESSAGE_START: usize = ALICE_CIPHER_SUITE_END;
+pub const PRE_MESSAGE_START: usize = ALICE_CIPHER_SUITE_START;
 
 pub const AAD_LEN: usize = MESSAGE_START;
 
@@ -34,6 +34,30 @@ pub const SOCKET_ID_HANDSHAKE_CONFIRM: SocketId = 2;
 pub const SOCKET_ID_HANDSHAKE_FINALIZE: SocketId = 3;
 
 #[derive(Serialize, Deserialize)]
-pub struct BobInsecurePayload {
-    pub suite: CipherSuite,
+pub enum AlicePayload {
+    #[serde(rename = "je")]
+    JoinNetworkThroughEntrance {
+        #[serde(rename = "nc", with = "serde_bytes")]
+        netcode: [u8; NIST_CATEGORY_5_LEN],
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum BobPayload<'a> {
+    #[serde(rename = "je")]
+    JoinNetworkThroughEntrance {
+        #[serde(rename = "hk", with = "serde_bytes")]
+        host_key: &'a [u8],
+        #[serde(rename = "ak", with = "serde_bytes")]
+        admin_key: &'a [u8],
+        #[serde(rename = "ct")]
+        raw_cert: EncodedCert<'a>,
+    },
+    #[serde(rename = "ja")]
+    JoinNetworkThroughAdmin {
+        #[serde(rename = "hk", with = "serde_bytes")]
+        host_key: &'a [u8],
+        #[serde(rename = "ct")]
+        raw_cert: EncodedCert<'a>,
+    },
 }

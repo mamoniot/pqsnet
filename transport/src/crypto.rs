@@ -43,13 +43,15 @@ pub trait KemSuite {
 }
 
 pub trait SecretKeySuite {
+    type SecretKey<'a>;
+
     fn local_public_key_len(&self) -> usize;
 
     fn local_sign_len(&self) -> usize;
 
-    fn encode(&mut self, public_key_dest: &mut [u8]);
+    fn encode<'a>(&mut self, secret_key: &mut Self::SecretKey<'a>, public_key_dest: &mut [u8]);
 
-    fn sign(&mut self, domain: &[u8], data: &[u8], sign_dest: &mut [u8]);
+    fn sign<'a>(&mut self, secret_key: Self::SecretKey<'a>, domain: &[u8], data: &[u8], sign_dest: &mut [u8]);
 }
 
 pub trait PublicKeySuite {
@@ -65,4 +67,4 @@ pub trait PublicKeySuite {
     fn verify(&mut self, key: &mut Self::PublicKey, domain: &[u8], data: &[u8], signature: &[u8]) -> bool;
 }
 
-pub trait CryptoSuite: SymmetricSuite + KemSuite + SecretKeySuite + PublicKeySuite {}
+pub trait CipherSuite: SymmetricSuite + KemSuite + SecretKeySuite + PublicKeySuite {}

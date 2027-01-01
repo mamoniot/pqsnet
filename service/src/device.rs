@@ -1,19 +1,18 @@
 use std::{
     collections::HashMap,
     net::SocketAddr,
-    ops::{Deref, DerefMut},
+    ops::Deref,
     sync::{
-        Arc, OnceLock,
+        Arc, OnceLock, RwLock,
         atomic::{AtomicUsize, Ordering},
     },
 };
 
-use cbor4ii::serde::to_vec;
+use cbor4ii::serde::{from_slice, to_vec};
 use dashmap::{DashMap, Entry};
-use psqnet_transport::{AliceConfirm, AliceInit, AliceReply, BobInit, BobReply, initialize_len};
+use psqnet_transport::{AliceConfirm, AliceInit, AliceReply, BobInit, BobReply, NIST_CATEGORY_5_LEN};
 use rand::RngExt;
 use tokio::{
-    net::UdpSocket,
     spawn,
     sync::oneshot,
     time::{Instant, interval, sleep_until},
@@ -21,16 +20,7 @@ use tokio::{
 use tracing::{debug, trace, warn};
 
 use crate::{
-    address::ExternalEndpoint,
-    crypto::{
-        AlgError, AllowedAlgorithms, DeviceId, InviteCode, NetId, PublicKey, SecureRng, SupportedKem,
-        SupportedSecretKey,
-    },
-    desegmenter::{Desegmenter, NewResult, PrefixMem, SegError, WORD_LEN},
-    device_policy::*,
-    peer::{Peer, Route, Routes},
-    protocol::*,
-    varint::*,
+    address::{Endpoint, Routing}, crypto::{AlgError, AllowedAlgorithms, CryptoSuite, InviteCode, OwnedCert, PublicKey, PublicKeyAlg, rng::SecureRng}, debug_unreachable, desegmenter::{Desegmenter, NewResult, PrefixMem, SegError, WORD_LEN}, device_policy::*, protocol::*, varint::*,
 };
 
 #[derive(Clone)]
@@ -44,20 +34,32 @@ impl Deref for Device {
     }
 }
 
+struct EntranceNet {
+    host_key: PublicKey,
+    admin_key: Option<PublicKey>,
+    self_cert: OwnedCert,
+}
+
 pub struct DeviceInner {
-    pub(crate) secret_key: SupportedSecretKey,
-    pub(crate) peers: HashMap<DeviceId, Arc<Peer>>,
-    pub(crate) handshakes: DashMap<u128, (HandshakeState, usize)>,
+    pub(crate) secret_key: PublicKey,
+    // pub(crate) peers: HashMap<DeviceId, Arc<Peer>>,
+    handshakes: DashMap<u128, (HandshakeState, usize)>,
     pub(crate) handshake_count: AtomicUsize,
-    pub(crate) sockets: HashMap<SocketId, (Arc<Peer>, u32)>,
+    // pub(crate) sockets: HashMap<SocketId, (Arc<Peer>, u32)>,
     pub(crate) policy: DevicePolicy,
-    pub(crate) udp_socket: UdpSocket,
-    pub(crate) entrance_algorithms: AllowedAlgorithms,
+    // pub(crate) udp_socket: UdpSocket,
+    entrance_algorithms: AllowedAlgorithms,
+
+    entrance_nets: RwLock<HashMap<[u8; NIST_CATEGORY_5_LEN], EntranceNet>>,
 }
 
 struct BobSending {
-    message: Box<[u8]>,
-    // routes
+    reply: Box<[u8]>,
+    state_rx: oneshot::Receiver<()>,
+}
+
+struct AliceSending {
+    confirm: Box<[u8]>,
     state_rx: oneshot::Receiver<()>,
 }
 
@@ -65,24 +67,23 @@ enum HandshakeState {
     Cooldown,
     AliceInit {
         desegmenter: OnceLock<Option<Desegmenter<PrefixMem>>>,
-        state: AliceInit<SupportedKem, PublicKey>,
-        ret_channel: oneshot::Sender<()>,
+        payload: Box<[u8]>,
+        state: AliceInit<CryptoSuite>,
+        algorithms: AllowedAlgorithms,
+        sending_tx: oneshot::Sender<AliceSending>,
     },
     AliceConfirm {
         desegmenter: OnceLock<Desegmenter<PrefixMem>>,
-        state: AliceConfirm,
-        ret_channel: oneshot::Sender<()>,
-    },
-    BobInitSingleSeg {
-        sending_tx: oneshot::Sender<BobSending>,
+        state: AliceConfirm<CryptoSuite>,
+        state_tx: oneshot::Sender<()>,
     },
     BobInit {
-        desegmenter: Desegmenter<PrefixMem>,
+        desegmenter: Option<Desegmenter<PrefixMem>>,
         sending_tx: oneshot::Sender<BobSending>,
     },
     BobReply {
-        desegmenter: OnceLock<Desegmenter<PrefixMem>>,
-        state: BobReply,
+        desegmenter: OnceLock<Option<Desegmenter<PrefixMem>>>,
+        state: BobReply<CryptoSuite>,
         state_tx: oneshot::Sender<()>,
     },
 }
@@ -98,13 +99,37 @@ impl From<AlgError> for JoinError {
 }
 
 impl Device {
+    fn send_message_fragments(&self, mtu: usize, packet: &mut Vec<u8>, message: &[u8]) {
+        let header_len = packet.len();
+        // We send the full message every time since the destination cannot ack individual fragments
+        // since individual fragments don't have authentication.
+        let mut i = 0;
+        while i * WORD_LEN < message.len() {
+            // TODO: Add the option to pad every packet to a full mtu.
+            let start = i * WORD_LEN;
+
+            varusize_write(&mut *packet, i);
+
+            let plpmtw = (mtu - packet.len()) / WORD_LEN;
+            let end = start + plpmtw * WORD_LEN;
+
+            packet.extend_from_slice(&message[start..end.min(message.len())]);
+
+            todo!("send");
+
+            i += plpmtw;
+        }
+        // This should always shrink `packet` back to its size at initial call time.
+        packet.resize(header_len, 0);
+    }
+
     fn spawn_bob_handshake_monitor(&self, handshake_id: u128, mut sending_rx: oneshot::Receiver<BobSending>) {
         let start_ts = Instant::now();
         let clone = self.clone();
         spawn(async move {
             let expiry = start_ts + HANDSHAKE_LIFETIME;
             let sleep = sleep_until(expiry);
-            let BobSending { message, mut state_rx } = tokio::select! {
+            let BobSending { reply, mut state_rx } = tokio::select! {
                 () = sleep => {
                     /* HANDSHAKE STATE WRITE */
 
@@ -132,39 +157,24 @@ impl Device {
 
             varusize_write(&mut packet, SOCKET_ID_HANDSHAKE_REPLY);
             packet.extend_from_slice(&handshake_id.to_be_bytes());
-            varusize_write(&mut packet, message.len());
-            let header_len = packet.len();
+            varusize_write(&mut packet, reply.len());
 
-            // TODO: Deduplicate
+            // TODO: Deduplicate.
             tokio::select! {
                 now = interval.tick() => {
                     let elapsed = now.duration_since(start_ts);
                     if elapsed >= HANDSHAKE_LIFETIME {
-                        /* HANDSHAKE STATE WRITE HERE */
+                        /* HANDSHAKE STATE WRITE */
 
                         // This handshake has expired so delete it.
                         let _ = clone.handshakes.remove(&handshake_id);
                     } else if elapsed <= HANDSHAKE_PAUSE_RESEND {
-                        // We assume a packet was lost and we resend the entire message.
-                        let mut i = 0;
-                        while i * WORD_LEN < message.len() {
-                            // TODO: Add the option to pad every packet to a full mtu.
-                            let start = i * WORD_LEN;
-                            packet.resize(header_len, 0);
-                            varusize_write(&mut packet, i);
-                            let plpmtw = (mtu - packet.len()) / WORD_LEN;
-                            let end = start + plpmtw * WORD_LEN;
-
-                            packet.extend_from_slice(&message[start..end.min(message.len())]);
-
-                            todo!("send");
-
-                            i += plpmtw;
-                        }
+                        debug!(handshake_id, "sending fragmented handshake reply");
+                        clone.send_message_fragments(mtu, &mut packet, &reply);
                     }
                 }
                 _ = (&mut state_rx) => {
-                    /* HANDSHAKE STATE WRITE HERE */
+                    /* HANDSHAKE STATE WRITE */
 
                     let _ = clone.handshakes.remove(&handshake_id);
                 }
@@ -182,47 +192,34 @@ impl Device {
             return;
         }
 
-        let (mut sym, mut kem, crypto_len, suite) = match self.entrance_algorithms.bob_handshake(
-            &self.secret_key,
-            full_message[CIPHER_SUITE_RANGE].try_into().unwrap(),
+        let (suite, suite_no) = match self.entrance_algorithms.create_bob_suite(
+            self.secret_key.to_alg(),
             None,
+            full_message[ALICE_CIPHER_SUITE_RANGE].try_into().unwrap(),
         ) {
             Ok(v) => v,
             Err(error) => {
-                warn!(handshake_id, "received invalid cipher suite");
+                warn!(handshake_id, ?error, "received invalid cipher suite");
                 return;
             }
         };
 
         let (aad, message) = full_message.split_at_mut(AAD_LEN);
 
-        match BobInit::<SupportedKem, PublicKey>::process_initialize(&mut sym, &mut kem, crypto_len, None, aad, message)
-        {
+        match BobInit::process_initialize(suite, None, aad, message) {
             Ok(BobInit::Full(state)) => {
-                let payload = match to_vec(Vec::new(), &BobInsecurePayload { suite }) {
-                    Ok(p) => p,
-                    Err(error) => {
-                        tracing::error!(
-                            ?handshake_id,
-                            ?error,
-                            "unexpected error encountered when writing bob's payload"
-                        );
-                        return;
-                    }
-                };
-                let len = state.reply_len(payload.len());
-                let mut reply = vec![0; len].into_boxed_slice();
-                let state = state.write_reply(&mut sym, &payload, &mut reply);
+                let message_len = state.reply_len(suite_no.len());
+                let mut message = vec![0; message_len].into_boxed_slice();
+                let state = state.write_reply(&suite_no, &mut message);
 
                 let (state_tx, state_rx) = oneshot::channel();
                 let mut sending_tx_opt = None;
 
-                /* HANDSHAKE STATE WRITE HERE */
+                /* HANDSHAKE STATE WRITE */
 
                 self.handshakes.alter(&handshake_id, |_, handshake| {
                     if handshake.1 == uid {
-                        if let HandshakeState::BobInit { sending_tx, .. }
-                        | HandshakeState::BobInitSingleSeg { sending_tx } = handshake.0
+                        if let HandshakeState::BobInit { sending_tx, .. } = handshake.0
                         {
                             sending_tx_opt = Some(sending_tx);
                             (HandshakeState::BobReply { state, desegmenter: OnceLock::new(), state_tx }, uid)
@@ -236,7 +233,7 @@ impl Device {
                 });
 
                 if let Some(sending_tx) = sending_tx_opt {
-                    let _ = sending_tx.send(BobSending { message: reply, state_rx });
+                    let _ = sending_tx.send(BobSending { reply: message, state_rx });
                 }
             }
             Ok(BobInit::Resume(state, payload_range, alices_public_key)) => {
@@ -245,7 +242,7 @@ impl Device {
             Err(error) => {
                 warn!(handshake_id, "received invalid handshake init");
 
-                /* HANDSHAKE STATE WRITE HERE */
+                /* HANDSHAKE STATE WRITE */
 
                 self.handshakes.alter(&handshake_id, |_, handshake| {
                     if handshake.1 == uid {
@@ -263,16 +260,22 @@ impl Device {
             Ok(mut full_message) => {
                 self.recv_init(handshake_id, uid, &mut full_message);
             }
-            Err(segmentation) => {
-                trace!("received init message fragment");
+            Err(SegError::Segmented) => {
+                trace!(handshake_id, "received incomplete init fragment");
+            }
+            Err(SegError::Invalid) => {
+                trace!(handshake_id, "received invalid init fragment");
+            }
+            Err(SegError::Ignore) => {
+                trace!(handshake_id, "ignored init fragment");
             }
         };
     }
 
     fn try_recv_init_seg(&self, packet: &mut [u8], idx: &mut usize, handshake_id: u128) -> bool {
         if let Some(entry) = self.handshakes.get(&handshake_id) {
-            let (HandshakeState::BobInit { desegmenter, .. }, uid) = entry.value() else {
-                debug!(handshake_id, "received out of order init message fragment");
+            let (HandshakeState::BobInit { desegmenter: Some(desegmenter), .. }, uid) = entry.value() else {
+                debug!(handshake_id, "ignored out of order init message fragment");
                 return true;
             };
             let uid = *uid;
@@ -289,40 +292,49 @@ impl Device {
         &self,
         handshake_id: u128,
         uid: usize,
-        state: AliceInit<SupportedKem, PublicKey>,
+        state: AliceInit<CryptoSuite>,
+        algorithms: AllowedAlgorithms,
         message: &mut [u8],
     ) {
-        match state.process_reply(&mut sym, kem, message) {
-            Ok(AliceReply::Full(state, payload_range)) => {
-                let payload = match to_vec(Vec::new(), &BobInsecurePayload { suite }) {
-                    Ok(p) => p,
-                    Err(error) => {
-                        tracing::error!(
-                            ?handshake_id,
-                            ?error,
-                            "unexpected error encountered when writing bob's payload"
-                        );
-                        return;
-                    }
-                };
-                let len = state.reply_len(payload.len());
-                let mut reply = vec![0; len].into_boxed_slice();
-                let state = state.write_reply(&mut sym, &payload, &mut reply);
+        match state.process_reply(message) {
+            Ok(AliceReply::Full(mut state, payload_range)) => {
+                // We allow bob's payload to be longer than 2 bytes in case a future update adds
+                // more fields to it.
+                if payload_range.start + 2 > payload_range.end {
+                    warn!(handshake_id, "handshake reply is missing a cipher suite no");
+                    return;
+                }
+                let suite_no = message[payload_range.start..payload_range.start + 2]
+                    .try_into()
+                    .unwrap();
+                if let Err(error) = algorithms.update_alice_suite(state.suite_mut(), suite_no) {
+                    warn!(handshake_id, ?error, "handshake reply requests an invalid cipher suite");
+                    return;
+                }
+
+                let payload = to_vec(
+                    Vec::new(),
+                    &AlicePayload::JoinNetworkThroughEntrance { netcode: todo!() },
+                )
+                .expect("write to a vec should never fail");
+
+                let message_len = state.confirm_len(payload.len());
+                let mut message = vec![0; message_len].into_boxed_slice();
+                let state = state.write_confirm(&self.secret_key, &payload, &mut message);
 
                 let (state_tx, state_rx) = oneshot::channel();
                 let mut sending_tx_opt = None;
 
-                /* HANDSHAKE STATE WRITE HERE */
+                /* HANDSHAKE STATE WRITE */
 
                 self.handshakes.alter(&handshake_id, |_, handshake| {
                     if handshake.1 == uid {
-                        if let HandshakeState::BobInit { sending_tx, .. }
-                        | HandshakeState::BobInitSingleSeg { sending_tx } = handshake.0
+                        if let HandshakeState::AliceInit { sending_tx, .. } = handshake.0
                         {
                             sending_tx_opt = Some(sending_tx);
-                            (HandshakeState::BobReply { state, desegmenter: OnceLock::new(), state_tx }, uid)
+                            (HandshakeState::AliceConfirm { state, desegmenter: OnceLock::new(), state_tx }, uid)
                         } else {
-                            debug_assert!(false, "this should be unreachable since we must be in the BobInit state to process an init message");
+                            debug_unreachable!("this should be unreachable since we must be in the AliceInit state to process a reply message");
                             (HandshakeState::Cooldown, uid)
                         }
                     } else {
@@ -331,16 +343,16 @@ impl Device {
                 });
 
                 if let Some(sending_tx) = sending_tx_opt {
-                    let _ = sending_tx.send(BobSending { message: reply, state_rx });
+                    let _ = sending_tx.send(AliceSending { confirm: message, state_rx });
                 }
             }
             Ok(AliceReply::Resume(state, payload_range, alices_public_key)) => {
                 todo!()
             }
             Err(error) => {
-                warn!(handshake_id, "received invalid handshake init");
+                warn!(handshake_id, ?error, "received invalid handshake reply");
 
-                /* HANDSHAKE STATE WRITE HERE */
+                /* HANDSHAKE STATE WRITE */
 
                 self.handshakes.alter(&handshake_id, |_, handshake| {
                     if handshake.1 == uid {
@@ -353,7 +365,74 @@ impl Device {
         };
     }
 
-    fn recv(&self, endpoint: ExternalEndpoint, packet: &mut [u8]) {
+    fn recv_confirm(&self, handshake_id: u128, uid: usize, state: BobReply<CryptoSuite>, confirm: &mut [u8]) {
+        let (mut state, payload_range, alice_public_key) = match state.process_confirm(confirm) {
+            Ok(v) => v,
+            Err(error) => {
+                warn!(handshake_id, ?error, "received invalid handshake confirm");
+
+                /* HANDSHAKE STATE WRITE */
+
+                self.handshakes.alter(&handshake_id, |_, handshake| {
+                    if handshake.1 == uid {
+                        (HandshakeState::Cooldown, uid)
+                    } else {
+                        handshake
+                    }
+                });
+                return;
+            }
+        };
+
+        let alice_payload: AlicePayload = match from_slice(&confirm[payload_range]) {
+            Ok(v) => v,
+            Err(error) => {
+                warn!(handshake_id, ?error, "failed to deserialize handshake confirm payload");
+                return;
+            }
+        };
+
+        let bob_payload = match alice_payload {
+            AlicePayload::JoinNetworkThroughEntrance { netcode } => {
+                if let Some(entrance) = self.entrance_nets.read().unwrap().get(&netcode) {
+                    let payload = if let Some(admin_key) = &entrance.admin_key {
+                        BobPayload::JoinNetworkThroughEntrance { host_key: entrance.host_key.as_bytes(), admin_key: admin_key.as_bytes(), raw_cert: (&entrance.self_cert).into() }
+                    } else {
+                        BobPayload::JoinNetworkThroughAdmin { host_key: entrance.host_key.as_bytes(), raw_cert: (&entrance.self_cert).into() }
+                    };
+                    to_vec(Vec::new(), &payload).expect("todo")
+                } else {
+                    todo!();
+                }
+            }
+        };
+
+        let finalize_len = state.finalize_len(bob_payload.len());
+        let mut finalize = vec![0; finalize_len].into_boxed_slice();
+        let state = state.write_finalize(&self.secret_key, &bob_payload, &mut finalize);
+
+        // let (state_tx, state_rx) = oneshot::channel();
+        // let mut sending_tx_opt = None;
+
+        /* HANDSHAKE STATE WRITE */
+
+        // self.handshakes.alter(&handshake_id, |_, handshake| {
+        //     if handshake.1 == uid {
+        //         if let HandshakeState::BobReply { .. } = handshake.0 {
+        //             sending_tx_opt = Some(sending_tx);
+        //         } else {
+        //             debug_unreachable!(
+        //                 "this should be unreachable since we must be in the BobReply state to process a reply message"
+        //             );
+        //         }
+        //         (HandshakeState::Cooldown, uid)
+        //     } else {
+        //         handshake
+        //     }
+        // });
+    }
+
+    pub fn recv(&self, endpoint: Endpoint, packet: &mut [u8]) {
         let mut packet_idx = 0;
         let idx = &mut packet_idx;
 
@@ -405,7 +484,10 @@ impl Device {
 
                                 /* HANDSHAKE STATE WRITE */
 
-                                entry.insert((HandshakeState::BobInit { desegmenter, sending_tx }, uid));
+                                entry.insert((
+                                    HandshakeState::BobInit { desegmenter: Some(desegmenter), sending_tx },
+                                    uid,
+                                ));
 
                                 self.spawn_bob_handshake_monitor(handshake_id, sending_rx);
 
@@ -416,7 +498,7 @@ impl Device {
 
                                 /* HANDSHAKE STATE WRITE */
 
-                                entry.insert((HandshakeState::BobInitSingleSeg { sending_tx }, uid));
+                                entry.insert((HandshakeState::BobInit { desegmenter: None, sending_tx }, uid));
 
                                 self.spawn_bob_handshake_monitor(handshake_id, sending_rx);
 
@@ -433,67 +515,151 @@ impl Device {
                 }
             }
             SOCKET_ID_HANDSHAKE_REPLY => {
-                if let Some(entry) = self.handshakes.get(&handshake_id) {
-                    let (HandshakeState::AliceInit { desegmenter, state, .. }, uid) = entry.value() else {
-                        debug!(handshake_id, "received out of order handshake init fragment");
-                        return;
-                    };
-                    let uid = *uid;
+                let Some(entry) = self.handshakes.get(&handshake_id) else {
+                    trace!(handshake_id, "ignored out of order handshake reply fragment");
+                    return;
+                };
 
-                    let mut single_seg = None;
-                    let mut was_init = false;
-                    let desegmenter = desegmenter.get_or_init(|| {
-                        was_init = true;
+                let (HandshakeState::AliceInit { desegmenter, state, algorithms, .. }, uid) = entry.value() else {
+                    trace!(handshake_id, "ignored out of order handshake reply fragment");
+                    return;
+                };
+                let uid = *uid;
+                let algorithms = *algorithms;
 
-                        let prefix: &[u8] = &[];
-                        let res = Desegmenter::try_new_without_write(
-                            packet,
-                            *idx,
-                            true,
-                            true,
-                            true,
-                            (prefix, MAX_HANDSHAKE_MESSAGE_LEN),
-                        );
-                        match res {
-                            NewResult::Segmented(desegmenter) => Some(desegmenter),
-                            NewResult::SingleSeg(range) => {
-                                single_seg = Some(range);
-                                None
-                            }
-                            NewResult::AllocFailure => {
-                                warn!(?handshake_id, "handshake reply was ignored for being too large");
-                                None
-                            }
-                            NewResult::Invalid => {
-                                warn!(?handshake_id, "handshake reply was ignored for being invalid");
-                                None
-                            }
+                let mut single_seg = None;
+                let mut was_init = false;
+                let desegmenter = desegmenter.get_or_init(|| {
+                    was_init = true;
+
+                    let prefix: &[u8] = &[];
+                    let res = Desegmenter::try_new_without_write(
+                        packet,
+                        *idx,
+                        true,
+                        true,
+                        true,
+                        (prefix, MAX_HANDSHAKE_MESSAGE_LEN),
+                    );
+                    match res {
+                        NewResult::Segmented(desegmenter) => Some(desegmenter),
+                        NewResult::SingleSeg(range) => {
+                            single_seg = Some(range);
+                            None
                         }
-                    });
-
-                    if let Some(desegmenter) = desegmenter {
-                        let res = desegmenter.recv(packet, idx, true, true, true);
-                        let state = state.clone();
-                        drop(entry);
-
-                        match res {
-                            Ok(mut message) => {
-                                self.recv_reply(handshake_id, uid, state, &mut message);
-                            }
-                            Err(error) => {
-                                todo!();
-                            }
+                        NewResult::AllocFailure => {
+                            warn!(?handshake_id, "handshake reply was ignored for being too large");
+                            None
                         }
-                    } else if let Some(range) = single_seg {
-                        drop(entry);
-
-                        self.recv_reply(handshake_id, uid, &mut packet[range]);
-                    } else if !was_init {
-                        debug!(?handshake_id, "unexpected handshake reply fragment was ignored")
+                        NewResult::Invalid => {
+                            warn!(?handshake_id, "handshake reply was ignored for being invalid");
+                            None
+                        }
                     }
+                });
+
+                if let Some(desegmenter) = desegmenter {
+                    let res = desegmenter.recv(packet, idx, true, true, true);
+                    let state = state.clone();
+                    drop(entry);
+
+                    match res {
+                        Ok(mut message) => {
+                            self.recv_reply(handshake_id, uid, state, algorithms, &mut message);
+                        }
+                        Err(SegError::Ignore) => {
+                            debug!(handshake_id, "ignored handshake reply fragment");
+                        }
+                        Err(SegError::Invalid) => {
+                            trace!(handshake_id, "received invalid handshake reply fragment");
+                        }
+                        Err(SegError::Segmented) => {
+                            trace!(handshake_id, "received incomplete handshake reply fragment");
+                        }
+                    }
+                } else if let Some(range) = single_seg {
+                    let state = state.clone();
+                    drop(entry);
+
+                    self.recv_reply(handshake_id, uid, state, algorithms, &mut packet[range]);
+                } else if !was_init {
+                    trace!(handshake_id, "ignored out of order handshake reply fragment");
                 }
             }
-            SOCKET_ID_HANDSHAKE_CONFIRM => {}
+            SOCKET_ID_HANDSHAKE_CONFIRM => {
+                let Some(entry) = self.handshakes.get(&handshake_id) else {
+                    trace!(handshake_id, "ignored out of order handshake confirm fragment");
+                    return;
+                };
+
+                let (HandshakeState::BobReply { desegmenter, state, .. }, uid) = entry.value() else {
+                    trace!(handshake_id, "ignored out of order handshake confirm fragment");
+                    return;
+                };
+                let uid = *uid;
+
+                let mut single_seg = None;
+                let mut was_init = false;
+                let desegmenter = desegmenter.get_or_init(|| {
+                    was_init = true;
+
+                    let prefix: &[u8] = &[];
+                    let res = Desegmenter::try_new_without_write(
+                        packet,
+                        *idx,
+                        true,
+                        true,
+                        true,
+                        (prefix, MAX_HANDSHAKE_MESSAGE_LEN),
+                    );
+                    match res {
+                        NewResult::Segmented(desegmenter) => Some(desegmenter),
+                        NewResult::SingleSeg(range) => {
+                            single_seg = Some(range);
+                            None
+                        }
+                        NewResult::AllocFailure => {
+                            warn!(?handshake_id, "handshake confirm was ignored for being too large");
+                            None
+                        }
+                        NewResult::Invalid => {
+                            warn!(
+                                ?handshake_id,
+                                "handshake confirm fragment was ignored for being invalid"
+                            );
+                            None
+                        }
+                    }
+                });
+
+                if let Some(desegmenter) = desegmenter {
+                    let res = desegmenter.recv(packet, idx, true, true, true);
+                    let state = state.clone();
+                    drop(entry);
+
+                    match res {
+                        Ok(mut message) => {
+                            self.recv_confirm(handshake_id, uid, state, &mut message);
+                        }
+                        Err(SegError::Ignore) => {
+                            debug!(handshake_id, "ignored handshake reply fragment");
+                        }
+                        Err(SegError::Invalid) => {
+                            trace!(handshake_id, "received invalid handshake reply fragment");
+                        }
+                        Err(SegError::Segmented) => {
+                            trace!(handshake_id, "received incomplete handshake reply fragment");
+                        }
+                    }
+                } else if let Some(range) = single_seg {
+                    let state = state.clone();
+                    drop(entry);
+
+                    self.recv_confirm(handshake_id, uid, state, &mut packet[range]);
+                } else if !was_init {
+                    trace!(handshake_id, "ignored out of order handshake reply fragment");
+                }
+            }
             SOCKET_ID_HANDSHAKE_FINALIZE => {}
             _ => {
                 warn!(socket_id, "received unrecognized socket id in reserved range");
@@ -503,18 +669,20 @@ impl Device {
 
     pub async fn join(&self, invite_code: InviteCode) -> Result<(), JoinError> {
         for entrance_endpoint in invite_code.entrance_endpoints {
-            let socket_addr = match entrance_endpoint {
-                ExternalEndpoint::UdpIpAddrPort40720(ip_addr) => SocketAddr::new(ip_addr, 40720),
-                ExternalEndpoint::UdpSocketAddr(socket_addr) => socket_addr,
-            };
+            // let socket_addr = match entrance_endpoint {
+            //     Endpoint::UdpIpAddrPort40720(ip_addr) => SocketAddr::new(ip_addr, 40720),
+            //     Endpoint::UdpSocketAddr(socket_addr) => socket_addr,
+            // };
 
             // let _ = routes.try_push(Route::Udp(socket_addr));
         }
 
-        let (mut sym, mut kem, crypto_len, suite) = invite_code.algorithms.alice_handshake(&self.secret_key)?;
+        let (suite, suite_no) = invite_code
+            .algorithms
+            .create_alice_suite(self.secret_key.to_alg(), None)?;
 
         // TODO: Move constants.
-        let inner_message_len = initialize_len(crypto_len);
+        let inner_message_len = AliceInit::initialize_len(&suite);
         let full_message_len = AAD_LEN + inner_message_len;
 
         let mut full_message = Vec::with_capacity(full_message_len);
@@ -524,24 +692,36 @@ impl Device {
         let handshake_id: u128 = SecureRng.random();
         full_message.extend_from_slice(&handshake_id.to_be_bytes());
 
-        full_message.extend_from_slice(&suite.to_bytes());
+        full_message.extend_from_slice(&suite_no);
 
         full_message.resize(full_message_len, 0);
 
         let (aad, message) = full_message.split_at_mut(AAD_LEN);
 
-        let state = AliceInit::initialize(&mut sym, &mut kem, crypto_len, aad, message);
+        let state = AliceInit::initialize(suite, aad, message);
 
         let (send, mut recv) = oneshot::channel();
 
         let uid = self.handshake_count.fetch_add(1, Ordering::Relaxed);
+
+        let payload = to_vec(
+            Vec::new(),
+            &AlicePayload::JoinNetworkThroughEntrance { netcode: invite_code.netcode },
+        )
+        .expect("todo");
 
         /* HANDSHAKE STATE WRITE */
 
         let _todo = self.handshakes.insert(
             handshake_id,
             (
-                HandshakeState::AliceInit { state, ret_channel: send, desegmenter: OnceLock::new() },
+                HandshakeState::AliceInit {
+                    state,
+                    algorithms: invite_code.algorithms,
+                    payload: payload.into(),
+                    sending_tx: send,
+                    desegmenter: OnceLock::new(),
+                },
                 uid,
             ),
         );
@@ -549,11 +729,15 @@ impl Device {
         let mut interval = interval(HANDSHAKE_RESEND_INTERVAL);
         let start_ts = Instant::now();
 
+        let mut full_message = full_message.into_boxed_slice();
+        let mut message = &full_message[PRE_MESSAGE_START..];
+
         let mtu = self.policy.default_ip_mtu;
         let mut packet = Vec::with_capacity(mtu);
         packet.extend_from_slice(&full_message[HANDSHAKE_HEADER_RANGE]);
-        let message = &full_message[PRE_MESSAGE_START..];
+        varusize_write(&mut packet, message.len());
 
+        let mut state_rx;
         loop {
             tokio::select! {
                 now = interval.tick() => {
@@ -562,39 +746,66 @@ impl Device {
                         /* HANDSHAKE STATE WRITE */
 
                         // This handshake has expired so delete it.
-                        self.handshakes.remove(&handshake_id);
+                        let _ = self.handshakes.remove(&handshake_id);
 
                         return Err(todo!());
                     } else if elapsed <= HANDSHAKE_PAUSE_RESEND {
-                        // We assume a packet was lost and we resend the entire message.
-                        let mut i = 0;
-                        while i * WORD_LEN < message.len() {
-                            // TODO: Add the option to pad every packet to a full mtu.
-                            let start = i * WORD_LEN;
-                            packet.resize(HANDSHAKE_HEADER_END, 0);
-                            varusize_write(&mut packet, message.len());
-                            varusize_write(&mut packet, i);
-                            let plpmtw = (mtu - packet.len()) / WORD_LEN;
-                            let end = start + plpmtw * WORD_LEN;
-
-                            packet.extend_from_slice(&message[start..end.min(message.len())]);
-
-                            todo!("send");
-
-                            i += plpmtw;
-                        }
+                        debug!(handshake_id, "sending fragmented handshake init");
+                        self.send_message_fragments(mtu, &mut packet, message);
                     }
                 }
                 v = (&mut recv) => {
-                    /* HANDSHAKE STATE WRITE */
+                    match v {
+                        Ok(AliceSending { confirm, state_rx: rx }) => {
+                            state_rx = rx;
+                            full_message = confirm;
+                            message = &full_message[..];
+                            break;
+                        }
+                        Err(_) => {
+                            /* HANDSHAKE STATE WRITE */
 
-                    self.handshakes.remove(&handshake_id);
+                            self.handshakes.remove(&handshake_id);
 
-                    return v.map_err(|_| todo!());
+                            return Err(todo!());
+                        }
+                    }
+                }
+            }
+        }
+
+        loop {
+            tokio::select! {
+                now = interval.tick() => {
+                    let elapsed = now.duration_since(start_ts);
+                    if elapsed >= HANDSHAKE_LIFETIME {
+                        /* HANDSHAKE STATE WRITE */
+
+                        let _ = self.handshakes.remove(&handshake_id);
+
+                        return Err(todo!());
+                    } else if elapsed <= HANDSHAKE_PAUSE_RESEND {
+                        debug!(handshake_id, "sending fragmented handshake confirm");
+                        self.send_message_fragments(mtu, &mut packet, message);
+                    }
+                }
+                v = (&mut state_rx) => {
+                    match v {
+                        Ok(_) => {
+                            todo!()
+                        }
+                        Err(_) => {
+                            /* HANDSHAKE STATE WRITE */
+
+                            self.handshakes.remove(&handshake_id);
+
+                            return Err(todo!());
+                        }
+                    }
                 }
             }
         }
     }
 
-    pub fn leave(&self, net_id: NetId) {}
+    // pub fn leave(&self, net_id: NetId) {}
 }
