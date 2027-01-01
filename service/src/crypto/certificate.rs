@@ -54,7 +54,7 @@ impl<'a> From<&'a OwnedCert> for EncodedCert<'a> {
             &value.mem[..value.admin_cert_start],
             &value.mem[value.admin_cert_start..value.admin_sign_start],
             &value.mem[value.admin_sign_start..value.host_sign_start],
-            &value.mem[value.host_sign_start..]
+            &value.mem[value.host_sign_start..],
         )
     }
 }

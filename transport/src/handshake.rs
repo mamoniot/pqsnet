@@ -221,7 +221,12 @@ impl<S: CipherSuite> AliceFull<S> {
         .len
     }
 
-    pub fn write_confirm<'a>(self, mut secret_key: S::SecretKey<'a>, payload: &[u8], dest: &mut [u8]) -> AliceConfirm<S> {
+    pub fn write_confirm<'a>(
+        self,
+        mut secret_key: S::SecretKey<'a>,
+        payload: &[u8],
+        dest: &mut [u8],
+    ) -> AliceConfirm<S> {
         let Self { mut suite, mut symmetric } = self;
 
         let confirm = ConfirmAndFinalize::send(

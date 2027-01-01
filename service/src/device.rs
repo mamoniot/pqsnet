@@ -20,7 +20,15 @@ use tokio::{
 use tracing::{debug, trace, warn};
 
 use crate::{
-    address::{Endpoint, Routing}, crypto::{AlgError, AllowedAlgorithms, CryptoSuite, InviteCode, OwnedCert, PublicKey, PublicKeyAlg, rng::SecureRng}, debug_unreachable, desegmenter::{Desegmenter, NewResult, PrefixMem, SegError, WORD_LEN}, device_policy::*, protocol::*, varint::*,
+    address::{Endpoint, Routing},
+    crypto::{
+        AlgError, AllowedAlgorithms, CryptoSuite, InviteCode, OwnedCert, PublicKey, PublicKeyAlg, rng::SecureRng,
+    },
+    debug_unreachable,
+    desegmenter::{Desegmenter, NewResult, PrefixMem, SegError, WORD_LEN},
+    device_policy::*,
+    protocol::*,
+    varint::*,
 };
 
 #[derive(Clone)]
@@ -396,9 +404,16 @@ impl Device {
             AlicePayload::JoinNetworkThroughEntrance { netcode } => {
                 if let Some(entrance) = self.entrance_nets.read().unwrap().get(&netcode) {
                     let payload = if let Some(admin_key) = &entrance.admin_key {
-                        BobPayload::JoinNetworkThroughEntrance { host_key: entrance.host_key.as_bytes(), admin_key: admin_key.as_bytes(), raw_cert: (&entrance.self_cert).into() }
+                        BobPayload::JoinNetworkThroughEntrance {
+                            host_key: entrance.host_key.as_bytes(),
+                            admin_key: admin_key.as_bytes(),
+                            raw_cert: (&entrance.self_cert).into(),
+                        }
                     } else {
-                        BobPayload::JoinNetworkThroughAdmin { host_key: entrance.host_key.as_bytes(), raw_cert: (&entrance.self_cert).into() }
+                        BobPayload::JoinNetworkThroughAdmin {
+                            host_key: entrance.host_key.as_bytes(),
+                            raw_cert: (&entrance.self_cert).into(),
+                        }
                     };
                     to_vec(Vec::new(), &payload).expect("todo")
                 } else {
