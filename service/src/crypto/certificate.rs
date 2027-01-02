@@ -1,17 +1,15 @@
-use std::{borrow::Borrow, sync::Arc, time::SystemTime};
+use std::{sync::Arc, time::SystemTime};
 
 use cbor4ii::serde::from_slice;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    crypto::{AllowedAlgorithms, CryptoSuite, PublicKey, PublicKeyAlg},
+    crypto::{
+        AllowedAlgorithms, CryptoSuite, PublicKey, PublicKeyAlg,
+        domain::{ADMIN_CERTIFICATION, NET_CERTIFICATE},
+    },
     device_tag::DeviceTag,
 };
-
-const ADMIN_CERTIFICATION_DOMAIN: &[u8] = b"PSQNET_ADMIN_CERTIFICATION";
-const NET_CERTIFICATE_DOMAIN: &[u8] = b"PSQNET_NETWORK_CERTIFICATION";
-
-const CUR_CERT_VERSION: u32 = 0;
 
 #[derive(Serialize, Deserialize)]
 pub struct EncodedCert<'a>(
@@ -76,7 +74,7 @@ struct SerdeCert {
     ts: Vec<DeviceTag>,
 }
 
-struct NetCert {
+pub struct NetCert {
     admin_no: u64,
     cert_no: u64,
     not_before: u64,
@@ -195,9 +193,9 @@ impl<'a> EncodedCert<'a> {
     ) -> Option<NetCert> {
         /* ADMIN PUBLIC KEY AUTHENTICATION */
 
-        let mut verifier = host_key.verify(ADMIN_CERTIFICATION_DOMAIN);
-        verifier.update(admin_key.as_bytes());
-        verifier.update(self.1);
+        let mut verifier = host_key.verify(ADMIN_CERTIFICATION);
+        verifier.write(admin_key.as_bytes());
+        verifier.write(self.1);
         if !verifier.finish(self.3) {
             return None;
         }
@@ -206,11 +204,11 @@ impl<'a> EncodedCert<'a> {
         if !is_admin {
             /* DEVICE PUBLIC KEY AUTHENTICATION */
 
-            let mut verifier = admin_key.verify(NET_CERTIFICATE_DOMAIN);
-            verifier.update(host_key.as_bytes());
-            verifier.update(device_key.as_bytes());
-            verifier.update(self.0);
-            verifier.update(self.1);
+            let mut verifier = admin_key.verify(NET_CERTIFICATE);
+            verifier.write(host_key.as_bytes());
+            verifier.write(device_key.as_bytes());
+            verifier.write(self.0);
+            verifier.write(self.1);
             if !verifier.finish(self.2) {
                 return None;
             }
@@ -233,9 +231,9 @@ impl<'a> EncodedCert<'a> {
     ) -> Option<NetCert> {
         /* ADMIN PUBLIC KEY AUTHENTICATION */
 
-        let mut verifier = host_key.verify(ADMIN_CERTIFICATION_DOMAIN);
-        verifier.update(admin_key.as_bytes());
-        verifier.update(self.1);
+        let mut verifier = host_key.verify(ADMIN_CERTIFICATION);
+        verifier.write(admin_key.as_bytes());
+        verifier.write(self.1);
         if !verifier.finish(self.3) {
             return None;
         }

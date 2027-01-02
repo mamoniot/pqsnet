@@ -3,9 +3,9 @@ use std::ops::Range;
 use psqnet_transport::{NIST_CATEGORY_1_LEN, NIST_CATEGORY_5_LEN};
 use serde::{Deserialize, Serialize};
 
-use crate::crypto::EncodedCert;
+use crate::{crypto::EncodedCert, varint::VARINT_U8_MAX};
 
-pub type SocketId = usize;
+pub type SocketId = u32;
 
 pub type HandshakeId = u128;
 
@@ -32,11 +32,14 @@ pub const SOCKET_ID_HANDSHAKE_INIT: SocketId = 0;
 pub const SOCKET_ID_HANDSHAKE_REPLY: SocketId = 1;
 pub const SOCKET_ID_HANDSHAKE_CONFIRM: SocketId = 2;
 pub const SOCKET_ID_HANDSHAKE_FINALIZE: SocketId = 3;
+pub const SOCKET_ID_RESERVED_MAX: SocketId = VARINT_U8_MAX as SocketId;
 
 #[derive(Serialize, Deserialize)]
 pub enum AlicePayload {
     #[serde(rename = "je")]
     JoinNetworkThroughEntrance {
+        #[serde(rename = "si")]
+        socket_id: SocketId,
         #[serde(rename = "nc", with = "serde_bytes")]
         netcode: [u8; NIST_CATEGORY_5_LEN],
     },
@@ -46,17 +49,12 @@ pub enum AlicePayload {
 pub enum BobPayload<'a> {
     #[serde(rename = "je")]
     JoinNetworkThroughEntrance {
+        #[serde(rename = "si")]
+        socket_id: SocketId,
         #[serde(rename = "hk", with = "serde_bytes")]
         host_key: &'a [u8],
         #[serde(rename = "ak", with = "serde_bytes")]
-        admin_key: &'a [u8],
-        #[serde(rename = "ct")]
-        raw_cert: EncodedCert<'a>,
-    },
-    #[serde(rename = "ja")]
-    JoinNetworkThroughAdmin {
-        #[serde(rename = "hk", with = "serde_bytes")]
-        host_key: &'a [u8],
+        admin_key: Option<&'a [u8]>,
         #[serde(rename = "ct")]
         raw_cert: EncodedCert<'a>,
     },

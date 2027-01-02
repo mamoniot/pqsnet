@@ -255,7 +255,7 @@ impl<S: CipherSuite> AliceConfirm<S> {
         &self.suite
     }
 
-    pub fn process_finalize(self, message: &mut [u8]) -> Result<(HandshakeKey, Range<usize>, S::PublicKey), Error> {
+    pub fn process_finalize(self, message: &mut [u8]) -> Result<(HandshakeKey, S, Range<usize>, S::PublicKey), Error> {
         let Self { mut suite, mut symmetric } = self;
 
         let finalize = ConfirmAndFinalize::recv(
@@ -278,7 +278,7 @@ impl<S: CipherSuite> AliceConfirm<S> {
 
         symmetric.verify(&mut suite, &mut bobs_public_key, &mut message[finalize.sign])?;
 
-        Ok((symmetric.split(true), finalize.payload, bobs_public_key))
+        Ok((symmetric.split(true), suite, finalize.payload, bobs_public_key))
     }
 }
 
@@ -468,7 +468,12 @@ impl<S: CipherSuite> BobConfirm<S> {
         .len
     }
 
-    pub fn write_finalize<'a>(self, mut secret_key: S::SecretKey<'a>, payload: &[u8], dest: &mut [u8]) -> HandshakeKey {
+    pub fn write_finalize<'a>(
+        self,
+        mut secret_key: S::SecretKey<'a>,
+        payload: &[u8],
+        dest: &mut [u8],
+    ) -> (HandshakeKey, S) {
         let Self { mut suite, mut symmetric } = self;
 
         let confirm = ConfirmAndFinalize::send(
@@ -488,6 +493,6 @@ impl<S: CipherSuite> BobConfirm<S> {
 
         symmetric.sign(&mut suite, secret_key, &mut dest[confirm.sign]);
 
-        symmetric.split(false)
+        (symmetric.split(false), suite)
     }
 }

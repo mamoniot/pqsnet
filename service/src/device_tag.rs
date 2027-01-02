@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::address::Routing;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub enum DeviceTag {
     #[serde(rename = "rl")]
     Relay {

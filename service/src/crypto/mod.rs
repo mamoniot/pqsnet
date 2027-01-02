@@ -1,6 +1,8 @@
 mod algorithms;
 pub use algorithms::*;
 
+pub mod domain;
+
 mod suite;
 pub use suite::*;
 

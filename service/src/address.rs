@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 /// Port no is the truncated sha3-256 of my cat's name.
 pub const DEFAULT_PORT_NO: u16 = 40720;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub enum Routing {
     Ipv4Udp(Ipv4Range),
     Ipv4Tcp(Ipv4Range),
@@ -21,7 +21,7 @@ pub enum Endpoint {
     Ip(SocketAddr),
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Ipv4Range {
     pub max_ports: Range<u16>,
     pub address: ArrayVec<u8, 4>,

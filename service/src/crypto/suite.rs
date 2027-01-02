@@ -2,7 +2,7 @@ use arrayvec::ArrayVec;
 use psqnet_transport::{CIPHER_KEY_LEN, DOMAIN_LEN, KDF_OUTPUT_LEN};
 use serde::{Deserialize, Serialize, de::Visitor};
 
-use crate::crypto::{aes, mldsa87, mlkem1024};
+use crate::crypto::{AllowedAlgorithms, aes, mldsa87, mlkem1024};
 
 const MAX_ENCAPSULATION_KEY_LEN: usize = mlkem1024::ENCAPSULATION_KEY_LEN;
 const MAX_CIPHERTEXT_LEN: usize = mlkem1024::CIPHERTEXT_LEN;
@@ -122,6 +122,10 @@ pub struct PublicKeyVerifier<'a> {
 }
 
 impl PublicKey {
+    pub fn new(algorithms: AllowedAlgorithms, buf: &[u8]) -> Self {
+        todo!()
+    }
+
     pub fn to_alg(&self) -> PublicKeyAlg {
         match self {
             PublicKey::MlDsa87 => PublicKeyAlg::MlDsa87,
@@ -138,11 +142,7 @@ impl PublicKey {
 }
 
 impl<'a> PublicKeyVerifier<'a> {
-    pub fn self_sign_update(&self) {
-        todo!()
-    }
-
-    pub fn update(&mut self, data: &[u8]) {
+    pub fn write(&mut self, data: &[u8]) {
         todo!()
     }
 
